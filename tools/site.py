@@ -25,6 +25,13 @@ GALLERY = ROOT / "examples" / "src" / "gallery.rs"
 GITHUB = "https://github.com/ChiakoRh/Ryuko"
 
 
+def workspace_version() -> str:
+    """The one version in Cargo.toml, so the site never lags a release."""
+    text = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    return match.group(1) if match else "0.0.0"
+
+
 def esc(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
@@ -301,7 +308,7 @@ def build_catalog() -> dict:
     ]
 
     return {
-        "version": "0.3.0",
+        "version": workspace_version(),
         "reference": ref_sections,
         "categories": categories,
         "items": items,

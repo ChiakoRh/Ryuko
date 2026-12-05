@@ -44,6 +44,8 @@ unbalanced, and an API that is safe by default.
   backends. A bug is fixed upstream, then the vendored copy moves forward.
 - **Options are builders.** Every `*_opts` struct in CUI has a Rust mirror with
   `Default`, so you name only what you change.
+- **The whole surface is wrapped.** Every public function in `cui.h` has a safe
+  counterpart, 557 of 557, and `tools/coverage.py` fails when one is missed.
 - **Headless by design.** A `Context` draws to memory, so tests and documentation
   images are real frames, not mockups.
 
@@ -105,7 +107,7 @@ Ryuko is a wrapper, not a new toolkit. It does not reimplement layout, text or
 painting, and it adds no second renderer. Everything CUI can do is one layer away,
 and everything Ryuko exposes is the same component with a Rust signature.
 
-It is not a stable API yet: the version is `0.3`, and option structs follow CUI's
+It is not a stable API yet: the version is `0.4`, and option structs follow CUI's
 own `*_opts` structs, so they move when the vendored version moves. It is not a
 replacement for a
 retained-mode toolkit such as GTK or Qt: CUI has no accessibility tree, and Ryuko
@@ -208,11 +210,12 @@ cargo test --workspace
 
 ## Limitations
 
-- **The API is 0.3 and will change.** Names follow CUI's, but nothing is frozen.
+- **The API is 0.4 and will change.** Names follow CUI's, but nothing is frozen.
 - **Media is image only.** CUI has no video or audio widget; `Texture`, `image`,
   `image_viewer`, `cropper` and `image_compare` are wrapped.
-- **Not every C function is wrapped.** The `cui_viz_*` state helpers and some
-  low-level pieces are still C only; `tools/coverage.py` tracks the count.
+- **Parity is pinned to the vendored header.** Every function in the current
+  `cui.h` is wrapped. A function added upstream needs a deliberate re-vendor
+  and a wrapper, and `tools/coverage.py` is the check that keeps the count honest.
 - **No accessibility tree.** CUI draws its own components, and neither CUI nor Ryuko
   exposes one to a screen reader. This rules Ryuko out for apps that must be
   accessible to blind users.

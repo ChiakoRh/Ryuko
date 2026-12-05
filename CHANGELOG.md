@@ -3,6 +3,62 @@
 All notable changes to Ryuko. The format follows Keep a Changelog; versions use
 semantic versioning.
 
+## 0.4.0 - 2026-12-05
+
+The parity release: every public function in `cui.h` now has a safe Rust
+counterpart, and the site renders every catalog demo live.
+
+### Added
+
+- Full `cui.h` parity, 557 of 557 functions. No public CUI function is left
+  without a safe wrapper.
+- `board` and `board_menu`: a panning, zooming canvas of free-standing items
+  and links, with item rectangles updated in place and events for deletion,
+  link creation, activation and edited labels. Options: `BoardOpts`,
+  `BoardItemOpts`, `BoardLinkOpts`, `BoardPath`, `BoardDash`, `BoardCap`.
+- `title_bar` and `title_bar_hit_test`, plus `TitleBarOpts` and `TitleBarHit`,
+  for windows that draw their own caption and window buttons.
+- `Ui::theme() -> Theme`: read and change the 35 semantic colors, tone colors,
+  radii, control heights, text and heading sizes, motion and font scale.
+- Host hooks: `Renderer` with `TextureFormat`, `Platform` with clipboard,
+  cursor, IME placement and window-frame services, and `Context::set_renderer`,
+  `set_platform` and `set_input_hook` for apps that own the window loop.
+- Focus and frame helpers: `focus`, `focus_id`, `clear_focus`, `frame_strdup`,
+  `frame_alloc`, and `state_box` with a free hook.
+- `json_selected`, `command_palette_query`, `QueryType::op_name` / `ops`,
+  `regex_search` with `RegexMatch`, `RegexGroup` and `RegexError`,
+  `Table::reveal_row` and `Row::text_fmt`.
+- Formatted output wrappers: `Ui::text_fmt`, `Terminal::printf`,
+  `Log::append`, `Log::append_fmt` and `Log::append_at`.
+
+### Changed
+
+- `tools/coverage.py` also reads the C shim, so a variadic bridge cannot hide a
+  missing CUI call. It now reports 557 of 557 reached.
+- `CanvasOpts` uses `cui_canvas` directly when both options are off and
+  `cui_canvas_ex` otherwise.
+- The site catalog stores the workspace version from `Cargo.toml` instead of a
+  hardcoded string, so a release cannot leave the page behind.
+
+### Site and docs
+
+- `board` and `title-bar` join the catalog, bringing it to 140 demos, each with
+  light and dark screenshots and a live WebAssembly scene.
+- `docs/reference.md` covers the new APIs; the migration guide no longer lists
+  functions as unwrapped.
+- CUI upstream was checked at `0b8113f`: its `cui.h` declares no functions
+  beyond the pinned snapshot, so parity needs no new wrapper. Internal-only CUI
+  changes are a separate, deliberate re-vendor.
+
+### Verification
+
+- `cargo fmt --all`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`, including 15 headless parity tests
+- `python tools/coverage.py --missing`: 557 of 557, 0 never called
+- `python tools/check_site.py`: 140 components, 12 guides, shots and images agree
+- 140 of 140 demos paint in the WebAssembly smoke test
+
 ## 0.3.0 - 2026-12-04
 
 ### Added
