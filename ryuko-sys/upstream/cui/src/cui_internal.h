@@ -106,6 +106,7 @@ int cui__utf8_decode(const char *s, int len, uint32_t *cp);   /* returns bytes c
 int cui__utf8_encode(uint32_t cp, char *out);
 int cui__utf8_prev(const char *s, int pos);
 int cui__utf8_next(const char *s, int len, int pos);
+int cui__utf8_cut(const char *s, int len, int max);           /* at most max bytes, whole characters */
 int cui__display_len(const char *label);                      /* length before "##" */
 static inline int cui__ascii_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 bool cui__contains_ci(const char *hay, const char *needle);   /* ASCII case-insensitive substring; an empty needle matches */
@@ -113,6 +114,7 @@ bool cui__contains_ci(const char *hay, const char *needle);   /* ASCII case-inse
 /* ---- hashing ---- */
 uint32_t cui__hash(const void *data, size_t len, uint32_t seed);
 uint32_t cui__hash_str(const char *s, uint32_t seed);
+cui_id cui__make_id_at(cui_ctx *ui, const char *str, int depth);   /* cui_make_id in the scope at ID stack depth `depth` */
 
 /* ---- animation ---- */
 typedef struct cui_spring { float x, v; } cui_spring;
@@ -165,6 +167,16 @@ typedef struct cui_text_layout_line { int start, end; float width; } cui_text_la
 bool cui__text_needs_shaping(cui_ctx *ui, const char *text, int len);
 void cui__text_intrinsics(cui_ctx *ui, cui_font font, float size, const char *text, int len,
                            bool tabular, float *preferred, float *minimum);
+bool cui__text_has_rtl(const char *text, int len);   /* RTL or joiner characters, whatever text_unshaped says */
+/* A shaped single line cut into caret cells: one per grapheme (a code point and the marks and joiners
+ * after it), in logical order, each with the visual box it covers (x from the line's left edge) and its
+ * bidi level. The cells of a ligature share the ligature's box. base is 1 for a right-to-left line.
+ * The pure functions of this model (cui__el_*) are in the text editing section; offsets are bytes. */
+typedef struct { int a, b; float l, r; uint8_t level; } cui_edit_cell;
+typedef struct { int n, len, base; float width; cui_edit_cell *cell; } cui_edit_line;
+typedef struct { float l, r; } cui_edit_span;
+/* Fills out for text[0,len) shaped with the given base direction (0 or 1); false when it cannot be shaped. */
+bool cui__edit_line(cui_ctx *ui, cui_font font, float size, const char *text, int len, int base, cui_edit_line *out);
 #endif
 /* Glyph metrics for layout, in points. */
 float cui__font_line_height(cui_ctx *ui, cui_font font, float size);
@@ -199,6 +211,7 @@ typedef struct cui_draw_list {
     uint32_t *idx; int idx_count, idx_cap;
     cui_draw_cmd *cmd; int cmd_count, cmd_cap;
     cui_rect clip_stack[64]; int clip_depth;
+    int clip_overflow;   /* pushes past the stack's capacity: their pops must not pop a parent */
     cui_xform xform_stack[32]; int xform_depth;
     cui_texture cur_tex;
 } cui_draw_list;
@@ -406,6 +419,9 @@ typedef struct cui_state_entry {
     uint64_t last_frame;
     cui_rect rect;             /* rect from the previous frame */
     bool has_rect;
+#ifdef CUI_TEXT_SHAPING
+    bool rtl;                  /* its resolved direction, for text fields */
+#endif
     size_t size;
     void *data;
     void (*dtor)(cui_ctx *ui, void *data);   /* frees memory owned by data */
@@ -413,6 +429,9 @@ typedef struct cui_state_entry {
 } cui_state_entry;
 
 cui_state_entry *cui__state_entry(cui_ctx *ui, cui_id id);
+#ifdef CUI_TEXT_SHAPING
+bool cui__prev_rtl(cui_ctx *ui, cui_id id);   /* the direction id's node resolved to last frame */
+#endif
 float cui__hover_fade(cui_ctx *ui, cui_id id, bool on, float duration);   /* a 0..1 fade that keeps state only while above zero */
 void *cui__state_lazy(cui_ctx *ui, cui_id id, size_t size, bool want);   /* state only once wanted: NULL while untouched */
 void cui__state_set_dtor(cui_ctx *ui, cui_id id, void (*dtor)(cui_ctx *ui, void *data));
@@ -456,8 +475,9 @@ typedef struct cui_modal_layer {
     int z;
 } cui_modal_layer;
 cui_interact cui__interact(cui_ctx *ui, cui_id id, int flags);
-/* the layer is the modal's, or a popup opened from inside it (cui_core.c) */
-bool cui__layer_in_modal(cui_ctx *ui, cui_id layer, cui_id modal);
+/* the layer is the modal's, or a popup opened from inside it, open or with closed_popups also
+ * one that has just closed (cui_core.c) */
+bool cui__layer_in_modal(cui_ctx *ui, cui_id layer, cui_id modal, bool closed_popups);
 void cui__mark_interactive(cui_ctx *ui, int node, int flags);
 void cui__set_cursor(cui_ctx *ui, cui_cursor c);
 void cui__wakeup_after(cui_ctx *ui, float seconds);
@@ -497,7 +517,13 @@ typedef struct cui_toast_item {
 } cui_toast_item;
 
 /* Scope stacks used while building one frame (kept per context). */
-typedef struct cui__popup_build { cui_id id; bool disabled_pushed; bool menu; int item_index; } cui__popup_build;
+typedef struct cui__popup_build {
+    cui_id id;
+    bool disabled_pushed;
+    bool menu;
+    int item_index;
+    int id_depth;   /* the ID stack depth around the popup, where its name became its id */
+} cui__popup_build;
 typedef struct cui__modal_build { cui_id id; bool disabled_pushed; } cui__modal_build;
 typedef struct cui__vlist_build { int count; float row_h; int first; } cui__vlist_build;
 
@@ -545,9 +571,14 @@ struct cui_ctx {
 
     /* ids */
     cui_id id_stack[CUI_ID_STACK]; int id_depth;
+    int id_overflow;   /* pushes past the stack: their pops must not pop a parent */
     int auto_counter[CUI_ID_STACK];
     int disabled_depth;
     bool disabled_stack[32]; int disabled_n;
+    int disabled_overflow;   /* pushes past the stack: their pops must not pop a parent */
+    bool click_on_press;
+    bool click_on_press_stack[32]; int click_on_press_n;
+    int click_on_press_overflow;   /* skipped scopes still need matching pops */
 
     /* state store (open addressing over chained entries) */
     cui_state_entry *states; int state_count, state_cap;
@@ -560,6 +591,7 @@ struct cui_ctx {
     cui_id hot, hot_layer;          /* topmost interactive item under the mouse */
     cui_id scroll_target;           /* topmost scroll area under the mouse */
     cui_id active;                  /* item being pressed/dragged */
+    bool active_clicked;            /* active press already fired r.clicked */
     cui_id focus;                   /* keyboard focus */
     bool focus_visible;             /* focus came from the keyboard */
     cui_id focus_next_request;
@@ -785,6 +817,13 @@ int cui__initials(const char *name, char *out);   /* up to two initials of a nam
 bool cui__toolbar_reserve(cui_ctx *ui, float w);
 int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_input_opts *o, bool multiline, int style, const char *trailing_icon_default);
 int cui__edit_lines(cui_ctx *ui, cui_font f, float size, const char *buf, int len, float width, bool password, cui_text_layout_line **out);   /* wrapped lines of an edit buffer, masked ones by code point */
+#ifdef CUI_TEXT_SHAPING
+/* the caret model of a right-to-left or mixed single line (cui_edit_line, cui_text.c), implemented in cui_textedit.c */
+float cui__el_caret_x(const cui_edit_line *L, int pos);       /* x of the caret at byte offset pos */
+int cui__el_hit(const cui_edit_line *L, float x);             /* byte offset of the caret nearest x */
+int cui__el_step(const cui_edit_line *L, int pos, int dir);   /* one grapheme forward (dir > 0) or back, in logical order */
+int cui__el_spans(const cui_edit_line *L, int s0, int s1, cui_edit_span *out, int cap);   /* boxes of [s0,s1), touching ones merged, left to right */
+#endif
 void cui__label_text(cui_ctx *ui, const char *label, cui_font font, float size, cui_color color);
 void cui__icon_node(cui_ctx *ui, const char *icon, float size, cui_color color);
 void cui__field_label(cui_ctx *ui, const char *label);

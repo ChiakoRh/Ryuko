@@ -228,6 +228,24 @@ impl<'a> Ui<'a> {
         f(self);
     }
 
+    /// Triggers click actions on left mouse press instead of release. Drag
+    /// controls still wait for release. Persists across frames.
+    pub fn set_click_on_press(&mut self, enabled: bool) {
+        unsafe { sys::cui_set_click_on_press(self.raw, enabled) };
+    }
+
+    /// Whether click actions currently fire on press.
+    pub fn click_on_press(&self) -> bool {
+        unsafe { sys::cui_is_click_on_press(self.raw) }
+    }
+
+    /// Runs `f` with click-on-press overridden, in either direction.
+    pub fn click_on_press_scope<F: FnOnce(&mut Ui)>(&mut self, enabled: bool, f: F) {
+        unsafe { sys::cui_push_click_on_press(self.raw, enabled) };
+        let _guard = Scope::new(self.raw, |raw| unsafe { sys::cui_pop_click_on_press(raw) });
+        f(self);
+    }
+
     // ---- raw drawing -----------------------------------------------------
 
     pub fn draw_rect(&mut self, rect: Rect, radius: f32, fill: Color) {

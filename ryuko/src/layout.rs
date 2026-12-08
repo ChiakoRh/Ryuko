@@ -359,6 +359,31 @@ pub struct Table<'a, 'b> {
     ui: &'a mut Ui<'b>,
 }
 
+/// Options for `Table::group_row`. Mirrors `cui_table_group_row_opts`.
+#[derive(Clone, Debug, Default)]
+pub struct TableGroupRowOpts {
+    disabled: bool,
+}
+
+impl TableGroupRowOpts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The row cannot be toggled or focused; the chevron is dimmed.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    fn into_raw(self) -> sys::cui_table_group_row_opts {
+        sys::cui_table_group_row_opts {
+            __: 0,
+            disabled: self.disabled,
+        }
+    }
+}
+
 impl<'a, 'b> Table<'a, 'b> {
     /// Starts a row and returns whether it was clicked.
     pub fn row<F: FnOnce(&mut Row)>(&mut self, selected: bool, f: F) -> bool {
@@ -366,6 +391,13 @@ impl<'a, 'b> Table<'a, 'b> {
         let mut row = Row { ui: self.ui };
         f(&mut row);
         clicked
+    }
+
+    /// A foldable group header row. Add the group's rows only while `open` is
+    /// true. Returns true on the frame `open` changes.
+    pub fn group_row(&mut self, open: &mut bool, opts: TableGroupRowOpts) -> bool {
+        let raw = opts.into_raw();
+        unsafe { sys::cui_table_group_row_ex(self.ui.raw, open, &raw) }
     }
 
     /// Keeps row `row` (0 for the first `row` call) in view with the least

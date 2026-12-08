@@ -56,7 +56,9 @@ pub use agent::{
     PromptSuggestionsOpts, ReasoningOpts, ResponseActions, ResponseActionsOpts, Source, TaskStatus,
     ToolCallOpts,
 };
-pub use app::{App, AppDesc, Context, InputEvent, InputEventKind, InputRoute, MouseButton};
+pub use app::{
+    App, AppDesc, Backdrop, Context, InputEvent, InputEventKind, InputRoute, MouseButton,
+};
 pub use board::{
     Board, BoardCap, BoardDash, BoardEvent, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath,
     BoardTarget,
@@ -126,8 +128,8 @@ pub use instruments::{
 };
 pub use kanban::{KanbanColumnOpts, KanbanMove};
 pub use layout::{
-    CardOpts, Column, ListItemOpts, Row, ScrollOpts, SplitOpts, Table, TableOpts, TabsOpts,
-    TabsVariant, TextAlign, VeilOpts,
+    CardOpts, Column, ListItemOpts, Row, ScrollOpts, SplitOpts, Table, TableGroupRowOpts,
+    TableOpts, TabsOpts, TabsVariant, TextAlign, VeilOpts,
 };
 pub use media::{
     CompareOpts, CropperOpts, ImageOpts, ImageView, ImageViewerOpts, NowPlaying, NowPlayingOpts,

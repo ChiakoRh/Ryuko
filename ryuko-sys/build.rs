@@ -184,9 +184,12 @@ fn build_app_layer(
 
     if is_windows {
         build.file(cui.join("src/platform/cui_app_win32.c"));
+        // The Win32 window draws through DirectComposition; it loads dcomp at
+        // run time but still links d3d11 and dxgi.
+        build.file(cui.join("src/platform/cui_win32_composition.c"));
         for lib in [
             "user32", "gdi32", "opengl32", "shell32", "imm32", "dwmapi", "comdlg32", "ole32",
-            "advapi32",
+            "advapi32", "d3d11", "dxgi",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }

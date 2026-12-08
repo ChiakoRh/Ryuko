@@ -10,12 +10,68 @@ use crate::runtime::Cursor;
 use crate::theme::{Accent, ThemeMode};
 use crate::ui::Ui;
 
+/// The window's background material, as CUI's `cui_window_backdrop`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Backdrop {
+    /// An opaque window, the default.
+    #[default]
+    None,
+    /// The desktop shows through; `App::set_backdrop_opacity` controls how much.
+    Translucent,
+    /// A blur behind the window that follows window focus.
+    Blur,
+    /// A blur that stays when the window is not focused.
+    BlurAlways,
+    /// The window material: Mica or window vibrancy.
+    Window,
+    /// The sidebar or tabbed variant: Mica Alt or sidebar vibrancy.
+    Sidebar,
+    /// The transient variant: desktop Acrylic or popover vibrancy.
+    Popover,
+}
+
+impl Backdrop {
+    pub(crate) fn raw(self) -> sys::cui_window_backdrop {
+        use sys::*;
+        match self {
+            Backdrop::None => cui_window_backdrop_CUI_BACKDROP_NONE,
+            Backdrop::Translucent => cui_window_backdrop_CUI_BACKDROP_TRANSLUCENT,
+            Backdrop::Blur => cui_window_backdrop_CUI_BACKDROP_BLUR,
+            Backdrop::BlurAlways => cui_window_backdrop_CUI_BACKDROP_BLUR_ALWAYS,
+            Backdrop::Window => cui_window_backdrop_CUI_BACKDROP_WINDOW,
+            Backdrop::Sidebar => cui_window_backdrop_CUI_BACKDROP_SIDEBAR,
+            Backdrop::Popover => cui_window_backdrop_CUI_BACKDROP_POPOVER,
+        }
+    }
+
+    pub(crate) fn from_raw(raw: sys::cui_window_backdrop) -> Self {
+        use sys::*;
+        if raw == cui_window_backdrop_CUI_BACKDROP_TRANSLUCENT {
+            Backdrop::Translucent
+        } else if raw == cui_window_backdrop_CUI_BACKDROP_BLUR {
+            Backdrop::Blur
+        } else if raw == cui_window_backdrop_CUI_BACKDROP_BLUR_ALWAYS {
+            Backdrop::BlurAlways
+        } else if raw == cui_window_backdrop_CUI_BACKDROP_WINDOW {
+            Backdrop::Window
+        } else if raw == cui_window_backdrop_CUI_BACKDROP_SIDEBAR {
+            Backdrop::Sidebar
+        } else if raw == cui_window_backdrop_CUI_BACKDROP_POPOVER {
+            Backdrop::Popover
+        } else {
+            Backdrop::None
+        }
+    }
+}
+
 /// Window settings. Mirrors `cui_app_desc`.
 pub struct AppDesc {
     title: String,
     width: i32,
     height: i32,
     fixed_size: bool,
+    backdrop: Backdrop,
+    backdrop_opacity: u8,
 }
 
 impl AppDesc {
@@ -25,6 +81,8 @@ impl AppDesc {
             width: 1080,
             height: 720,
             fixed_size: false,
+            backdrop: Backdrop::None,
+            backdrop_opacity: 0,
         }
     }
 
@@ -36,6 +94,19 @@ impl AppDesc {
 
     pub fn fixed_size(mut self, fixed: bool) -> Self {
         self.fixed_size = fixed;
+        self
+    }
+
+    /// The background material; the default is `Backdrop::None`.
+    pub fn backdrop(mut self, backdrop: Backdrop) -> Self {
+        self.backdrop = backdrop;
+        self
+    }
+
+    /// How much of the desktop shows through `Backdrop::Translucent`; 0 is
+    /// transparent, 255 opaque.
+    pub fn backdrop_opacity(mut self, opacity: u8) -> Self {
+        self.backdrop_opacity = opacity;
         self
     }
 }
@@ -56,13 +127,32 @@ impl App {
         raw.fixed_size = desc.fixed_size;
 
         // CUI copies the title while creating the window.
-        let app = unsafe { sys::cui_app_create(&raw) };
+        let app = unsafe {
+            if desc.backdrop == Backdrop::None {
+                sys::cui_app_create(&raw)
+            } else {
+                sys::cui_app_create_with_backdrop(&raw, desc.backdrop.raw(), desc.backdrop_opacity)
+            }
+        };
         assert!(!app.is_null(), "cui_app_create failed");
 
         Self {
             raw: app,
             arena: Arena::new(),
         }
+    }
+
+    /// Creates the window with `backdrop` and runs `f` until the window closes.
+    /// Returns the process exit code CUI would return.
+    pub fn run_with_backdrop<F: FnMut(&mut Ui)>(
+        desc: AppDesc,
+        backdrop: Backdrop,
+        backdrop_opacity: u8,
+        mut f: F,
+    ) -> i32 {
+        let mut app = App::new(desc.backdrop(backdrop).backdrop_opacity(backdrop_opacity));
+        while app.frame(|ui| f(ui)) {}
+        0
     }
 
     /// Renders the previous frame and starts the next one. Returns `false` once
@@ -89,6 +179,35 @@ impl App {
     pub fn set_title(&mut self, title: &str) {
         let title = CString::new(title.replace('\0', "")).unwrap_or_default();
         unsafe { sys::cui_app_set_title(self.raw, title.as_ptr()) };
+    }
+
+    /// Requests a background material. Returns true when it is applied now or
+    /// already in use; some platforms apply it on the next present.
+    pub fn set_backdrop(&mut self, backdrop: Backdrop) -> bool {
+        unsafe { sys::cui_app_set_backdrop(self.raw, backdrop.raw()) }
+    }
+
+    /// The material in use after any platform fallback.
+    pub fn backdrop(&self) -> Backdrop {
+        Backdrop::from_raw(unsafe { sys::cui_app_backdrop(self.raw) })
+    }
+
+    /// Opacity of `Backdrop::Translucent`, 0 transparent to 255 opaque.
+    pub fn set_backdrop_opacity(&mut self, opacity: u8) {
+        unsafe { sys::cui_app_set_backdrop_opacity(self.raw, opacity) };
+    }
+
+    pub fn backdrop_opacity(&self) -> u8 {
+        unsafe { sys::cui_app_backdrop_opacity(self.raw) }
+    }
+
+    /// True when the app draws its own title bar instead of the system one.
+    pub fn set_custom_title_bar(&mut self, custom: bool) -> bool {
+        unsafe { sys::cui_app_set_custom_title_bar(self.raw, custom) }
+    }
+
+    pub fn custom_title_bar(&self) -> bool {
+        unsafe { sys::cui_app_custom_title_bar(self.raw) }
     }
 
     fn ctx(&self) -> *mut sys::cui_ctx {

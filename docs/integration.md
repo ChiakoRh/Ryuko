@@ -31,6 +31,31 @@ it.
 `AppDesc` sets the title and the logical size. For DPI, `app.set_scale(1.5)`
 before the loop, or let the platform report it.
 
+## Backdrop and custom title bar
+
+`AppDesc::backdrop` picks the window material before the window exists;
+`App::set_backdrop` changes it while running. `Backdrop::Translucent` uses
+`backdrop_opacity` (0 transparent, 255 opaque). The call returns `false` when
+the platform cannot apply it and falls back to `Backdrop::None`.
+
+```rust
+use ryuko::{App, AppDesc, Backdrop};
+
+let mut app = App::new(
+    AppDesc::new("Palette")
+        .size(520, 360)
+        .backdrop(Backdrop::Window),
+);
+app.set_backdrop(Backdrop::Translucent);
+app.set_backdrop_opacity(200);
+```
+
+`App::set_custom_title_bar(true)` tells the platform the app draws its own
+caption, then `ui.title_bar(TitleBarOpts::new(), |bar| ...)` provides the
+buttons. `App::run_with_backdrop(desc, backdrop, opacity, frame)` is the loop
+form for an app that does not need to keep the handle.
+
+
 ## Without a window
 
 ```rust

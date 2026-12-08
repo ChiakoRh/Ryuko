@@ -11,7 +11,7 @@ fn main() {
     let mut app = App::new(AppDesc::new("Ryuko Notes").size(900, 620));
 
     let mut notes = vec![
-        Note { title: TextBuffer::new("Release 0.4.0"), body: TextBuffer::new("Ship full API parity: every function in cui.h wrapped, checked by tools/coverage.py.\n\nThen cut the release.") },
+        Note { title: TextBuffer::new("Release 0.5.0"), body: TextBuffer::new("Ship full API parity: every function in cui.h wrapped, checked by tools/coverage.py.\n\nThen cut the release.") },
         Note { title: TextBuffer::new("Frame model"), body: TextBuffer::new("State lives in Rust. The closure rebuilds the screen every frame.\n\nNo diffing, no bindings to keep in sync.") },
         Note { title: TextBuffer::new("Arena"), body: TextBuffer::new("Every string passed to C is copied into the frame arena and dropped at the end of the frame.") },
     ];

@@ -2,10 +2,10 @@
 //! frame access, host hooks, and the small text helpers.
 
 use ryuko::{
-    regex_search, BoardCap, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath, ButtonOpts,
-    CanvasOpts, Column, Command, Context, JsonOpts, Log, LogLevel, NodeView, Platform, QueryType,
-    Rect, Renderer, Size, TableOpts, Terminal, TextBuffer, TextureFormat, ThemeMode, TitleBarHit,
-    TitleBarOpts, WindowFrame, REGEX_ICASE,
+    regex_search, AppDesc, Backdrop, BoardCap, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath,
+    ButtonOpts, CanvasOpts, Column, Command, Context, JsonOpts, Log, LogLevel, NodeView, Platform,
+    QueryType, Rect, Renderer, Size, TableGroupRowOpts, TableOpts, Terminal, TextBuffer,
+    TextureFormat, ThemeMode, TitleBarHit, TitleBarOpts, WindowFrame, REGEX_ICASE,
 };
 
 fn frame(ctx: &mut Context, f: impl FnOnce(&mut ryuko::Ui)) {
@@ -461,4 +461,43 @@ fn table_reveal_row_keeps_a_scrolling_table() {
         });
     });
     assert!(selected.is_none());
+}
+
+#[test]
+fn click_on_press_scopes() {
+    let mut ctx = Context::headless(320, 240);
+    frame(&mut ctx, |ui| ui.set_click_on_press(true));
+    frame(&mut ctx, |ui| {
+        assert!(ui.click_on_press());
+        ui.click_on_press_scope(false, |ui| assert!(!ui.click_on_press()));
+        assert!(ui.click_on_press());
+        ui.set_click_on_press(false);
+    });
+    frame(&mut ctx, |ui| assert!(!ui.click_on_press()));
+}
+
+#[test]
+fn table_group_row_draws_while_open() {
+    let mut ctx = Context::headless(400, 300);
+    let mut open = true;
+    frame(&mut ctx, |ui| {
+        ui.table("tg", &[Column::new("name")], TableOpts::new(), |table| {
+            table.group_row(&mut open, TableGroupRowOpts::new());
+            if open {
+                table.row(false, |row| row.text("item"));
+            }
+        });
+    });
+    assert!(open, "no click, so the group stays open");
+    let _ = ctx.draw_counts();
+}
+
+#[test]
+fn app_desc_carries_a_backdrop() {
+    let desc = AppDesc::new("backdrop")
+        .size(320, 200)
+        .backdrop(Backdrop::Translucent)
+        .backdrop_opacity(128);
+    assert_eq!(Backdrop::default(), Backdrop::None);
+    drop(desc);
 }

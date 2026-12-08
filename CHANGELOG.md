@@ -3,6 +3,42 @@
 All notable changes to Ryuko. The format follows Keep a Changelog; versions use
 semantic versioning.
 
+## 0.5.0 - 2026-12-08
+
+CUI moved 61 upstream commits since the last vendor, and every new public
+function is wrapped. Parity is now 562 of 562 in `cui.h`.
+
+### Added
+
+- Click-on-press: `Ui::set_click_on_press`, `Ui::click_on_press` and
+  `Ui::click_on_press_scope`, so actions can fire on press while drag
+  controls still wait for release.
+- `Table::group_row` and `TableGroupRowOpts`: foldable group header rows whose
+  child rows appear only while the group is open.
+- Window backdrop: the `Backdrop` enum (`None`, `Translucent`, `Blur`,
+  `BlurAlways`, `Window`, `Sidebar`, `Popover`), `AppDesc::backdrop` and
+  `backdrop_opacity`, plus `App::set_backdrop`, `backdrop`,
+  `set_backdrop_opacity`, `backdrop_opacity`, `set_custom_title_bar`,
+  `custom_title_bar` and `App::run_with_backdrop`.
+
+### Changed
+
+- The vendored CUI is now upstream `5f1f2f0` plus one local commit, `51c205b`
+  (the OpenMono sixth font role, cherry-picked from `a86276d`). `a86276d` was
+  never on upstream `origin/master`; the previous vendor was that local commit.
+- `ryuko-sys` compiles `cui_win32_composition.c` on Windows and links `d3d11`
+  and `dxgi`, matching CUI's DirectComposition window path.
+- Bindings regenerated from the new header.
+
+### Verification
+
+- `cargo fmt --all`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test --workspace`, including 18 parity tests
+- `python tools/coverage.py --missing`: 562 of 562, 0 never called
+- `python tools/check_site.py`: 140 components, 12 guides, shots and images agree
+- 140 of 140 demos paint in the WebAssembly smoke test
+
 ## 0.4.0 - 2026-12-05
 
 The parity release: every public function in `cui.h` now has a safe Rust

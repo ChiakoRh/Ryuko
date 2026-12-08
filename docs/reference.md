@@ -291,11 +291,53 @@ Cards to start a conversation with. Returns the card that was clicked.
 
 ## `ryuko::app`
 
+### `AppDesc::backdrop`
+```rust
+pub fn backdrop(mut self, backdrop: Backdrop) -> Self
+```
+The background material; the default is `Backdrop::None`.
+
+### `AppDesc::backdrop_opacity`
+```rust
+pub fn backdrop_opacity(mut self, opacity: u8) -> Self
+```
+How much of the desktop shows through `Backdrop::Translucent`; 0 is transparent, 255 opaque.
+
+### `App::run_with_backdrop`
+```rust
+pub fn run_with_backdrop<F: FnMut(&mut Ui)>( desc: AppDesc, backdrop: Backdrop, backdrop_opacity: u8, mut f: F, ) -> i32
+```
+Creates the window with `backdrop` and runs `f` until the window closes. Returns the process exit code CUI would return.
+
 ### `App::frame`
 ```rust
 pub fn frame<F: FnOnce(&mut Ui)>(&mut self, f: F) -> bool
 ```
 Renders the previous frame and starts the next one. Returns `false` once the window has closed, so `while app.frame(|ui| ...) {}` runs the app.
+
+### `App::set_backdrop`
+```rust
+pub fn set_backdrop(&mut self, backdrop: Backdrop) -> bool
+```
+Requests a background material. Returns true when it is applied now or already in use; some platforms apply it on the next present.
+
+### `App::backdrop`
+```rust
+pub fn backdrop(&self) -> Backdrop
+```
+The material in use after any platform fallback.
+
+### `App::set_backdrop_opacity`
+```rust
+pub fn set_backdrop_opacity(&mut self, opacity: u8)
+```
+Opacity of `Backdrop::Translucent`, 0 transparent to 255 opaque.
+
+### `App::set_custom_title_bar`
+```rust
+pub fn set_custom_title_bar(&mut self, custom: bool) -> bool
+```
+True when the app draws its own title bar instead of the system one.
 
 ### `InputEvent::key`
 ```rust
@@ -3539,11 +3581,23 @@ pub fn selectable(mut self, selectable: bool) -> Self
 ```
 Rows take keyboard focus and show the hand cursor.
 
+### `TableGroupRowOpts::disabled`
+```rust
+pub fn disabled(mut self, disabled: bool) -> Self
+```
+The row cannot be toggled or focused; the chevron is dimmed.
+
 ### `Table::row`
 ```rust
 pub fn row<F: FnOnce(&mut Row)>(&mut self, selected: bool, f: F) -> bool
 ```
 Starts a row and returns whether it was clicked.
+
+### `Table::group_row`
+```rust
+pub fn group_row(&mut self, open: &mut bool, opts: TableGroupRowOpts) -> bool
+```
+A foldable group header row. Add the group's rows only while `open` is true. Returns true on the frame `open` changes.
 
 ### `Table::reveal_row`
 ```rust
@@ -4958,6 +5012,24 @@ True inside a disabled scope.
 pub fn disabled<F: FnOnce(&mut Ui)>(&mut self, disabled: bool, f: F)
 ```
 Runs `f` with every widget inside it disabled.
+
+### `Ui::set_click_on_press`
+```rust
+pub fn set_click_on_press(&mut self, enabled: bool)
+```
+Triggers click actions on left mouse press instead of release. Drag controls still wait for release. Persists across frames.
+
+### `Ui::click_on_press`
+```rust
+pub fn click_on_press(&self) -> bool
+```
+Whether click actions currently fire on press.
+
+### `Ui::click_on_press_scope`
+```rust
+pub fn click_on_press_scope<F: FnOnce(&mut Ui)>(&mut self, enabled: bool, f: F)
+```
+Runs `f` with click-on-press overridden, in either direction.
 
 ### `Ui::draw_arc`
 ```rust
