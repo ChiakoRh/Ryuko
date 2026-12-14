@@ -111,10 +111,39 @@ impl AppDesc {
     }
 }
 
+/// The closure and arena behind `App::set_live_frame`, kept in its own box so
+/// the pointer CUI holds stays valid when `App` moves.
+type LiveFrameFn = Box<dyn FnMut(&mut Ui)>;
+
+struct LiveFrame {
+    frame: Option<LiveFrameFn>,
+    arena: Arena,
+}
+
+/// CUI calls this from the window thread while the system holds the loop, such
+/// as while the user drags a window edge. A panic cannot unwind into C, so it
+/// is stashed and re-raised by the next `App::frame`.
+unsafe extern "C" fn live_frame_trampoline(ui: *mut sys::cui_ctx, user: *mut c_void) {
+    // SAFETY: `user` is the `LiveFrame` boxed inside the `App` that installed
+    // this trampoline, and it lives until the app is destroyed.
+    let live = unsafe { &mut *user.cast::<LiveFrame>() };
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        live.arena.clear();
+        let mut ui = Ui::new(ui, &mut live.arena);
+        if let Some(frame) = live.frame.as_mut() {
+            frame(&mut ui);
+        }
+    }));
+    if let Err(payload) = result {
+        crate::canvas::stash_panic(payload);
+    }
+}
+
 /// A windowed app: owns the window, the GL context and the CUI context.
 pub struct App {
     raw: *mut sys::cui_app,
     arena: Arena,
+    live: Option<Box<LiveFrame>>,
 }
 
 impl App {
@@ -139,6 +168,7 @@ impl App {
         Self {
             raw: app,
             arena: Arena::new(),
+            live: None,
         }
     }
 
@@ -174,6 +204,44 @@ impl App {
 
     pub fn quit(&mut self) {
         unsafe { sys::cui_app_quit(self.raw) };
+    }
+
+    /// Installs the frame function CUI runs while the system holds the loop,
+    /// such as during a long window-edge drag, so the content follows the new
+    /// size instead of stretching the last frame. Build the same components
+    /// here as in the main loop.
+    pub fn set_live_frame<F: FnMut(&mut Ui) + 'static>(&mut self, frame: F) {
+        if self.live.is_none() {
+            self.live = Some(Box::new(LiveFrame {
+                frame: None,
+                arena: Arena::new(),
+            }));
+        }
+        let live = self.live.as_mut().expect("just created");
+        live.frame = Some(Box::new(frame));
+        // SAFETY: the boxed `LiveFrame` outlives the app and lives inside it.
+        let user = (&mut **live) as *mut LiveFrame as *mut c_void;
+        unsafe { sys::cui_app_set_live_frame(self.raw, Some(live_frame_trampoline), user) };
+    }
+
+    /// Goes back to showing the last frame while the system holds the loop.
+    pub fn clear_live_frame(&mut self) {
+        if let Some(live) = self.live.as_mut() {
+            live.frame = None;
+        }
+        unsafe { sys::cui_app_set_live_frame(self.raw, None, std::ptr::null_mut()) };
+    }
+
+    /// Asks the loop to keep running when the window is asked to close, so the
+    /// app can prompt about unsaved work. Pair it with `close_requested`.
+    pub fn set_intercept_close(&mut self, intercept: bool) {
+        unsafe { sys::cui_app_set_intercept_close(self.raw, intercept) };
+    }
+
+    /// True once after a close request while close interception is on. Call
+    /// `quit` to let the window close.
+    pub fn close_requested(&self) -> bool {
+        unsafe { sys::cui_app_close_requested(self.raw) }
     }
 
     pub fn set_title(&mut self, title: &str) {

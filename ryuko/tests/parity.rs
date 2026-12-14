@@ -3,9 +3,10 @@
 
 use ryuko::{
     regex_search, AppDesc, Backdrop, BoardCap, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath,
-    ButtonOpts, CanvasOpts, Column, Command, Context, JsonOpts, Log, LogLevel, NodeView, Platform,
-    QueryType, Rect, Renderer, Size, TableGroupRowOpts, TableOpts, Terminal, TextBuffer,
-    TextureFormat, ThemeMode, TitleBarHit, TitleBarOpts, WindowFrame, REGEX_ICASE,
+    ButtonOpts, CanvasOpts, Column, Command, Context, FlameOpts, FlameSpan, FlameView, JsonOpts,
+    Log, LogLevel, NodeView, Platform, QueryType, Rect, Renderer, Size, TableGroupRowOpts,
+    TableOpts, Terminal, TextBuffer, TextureFormat, ThemeMode, TitleBarHit, TitleBarOpts,
+    TraceOpts, TraceSpan, TraceTrack, TraceView, WindowFrame, REGEX_ICASE,
 };
 
 fn frame(ctx: &mut Context, f: impl FnOnce(&mut ryuko::Ui)) {
@@ -500,4 +501,53 @@ fn app_desc_carries_a_backdrop() {
         .backdrop_opacity(128);
     assert_eq!(Backdrop::default(), Backdrop::None);
     drop(desc);
+}
+
+#[test]
+fn image_from_memory_rejects_garbage() {
+    let mut ctx = Context::headless(200, 200);
+    frame(&mut ctx, |ui| {
+        assert!(ui.image_load_memory(b"definitely not an image").is_none());
+    });
+}
+
+#[test]
+fn flame_and_trace_take_a_clock() {
+    let mut ctx = Context::headless(600, 400);
+    let spans = [
+        FlameSpan::new("root", 0.0, 4.0, 0),
+        FlameSpan::new("child", 0.5, 2.0, 1),
+    ];
+    let mut view = FlameView {
+        start: 0.0,
+        end: 4.0,
+        scroll: 0.0,
+    };
+    let mut selected = -1;
+    frame(&mut ctx, |ui| {
+        let opts = FlameOpts::new()
+            .height(200.0)
+            .clock_epoch(1_700_000_000.0)
+            .utc(true);
+        let _ = ui.flame_graph("flame", &spans, &mut view, &mut selected, opts);
+    });
+
+    let mut tview = TraceView::default();
+    let mut tracks = [TraceTrack::new("main")];
+    let tspan = [TraceSpan::new("work", 0.0, 1.0, 0, 0)];
+    let mut tselected = -1;
+    frame(&mut ctx, |ui| {
+        let opts = TraceOpts::new()
+            .height(200.0)
+            .clock_epoch(1_700_000_000.0)
+            .utc(false);
+        let _ = ui.trace_view(
+            "trace",
+            &mut tracks,
+            &tspan,
+            &mut tview,
+            &mut tselected,
+            opts,
+        );
+    });
 }

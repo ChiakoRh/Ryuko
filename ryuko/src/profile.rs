@@ -76,6 +76,8 @@ pub struct FlameOpts {
     height: f32,
     row_height: f32,
     min_range: f64,
+    clock_epoch: f64,
+    utc: bool,
 }
 
 impl FlameOpts {
@@ -102,6 +104,19 @@ impl FlameOpts {
     /// The deepest zoom, in seconds.
     pub fn min_range(mut self, min_range: f64) -> Self {
         self.min_range = min_range;
+        self
+    }
+
+    /// Unix time of span time 0, so the ruler reads the local clock instead of
+    /// durations. `0.0` keeps durations.
+    pub fn clock_epoch(mut self, epoch: f64) -> Self {
+        self.clock_epoch = epoch;
+        self
+    }
+
+    /// With `clock_epoch`, read the ruler in UTC instead of local time.
+    pub fn utc(mut self, utc: bool) -> Self {
+        self.utc = utc;
         self
     }
 }
@@ -262,6 +277,8 @@ pub struct TraceOpts {
     row_height: f32,
     markers: Vec<TraceMarker>,
     links: Vec<TraceLink>,
+    clock_epoch: f64,
+    utc: bool,
 }
 
 impl TraceOpts {
@@ -294,6 +311,19 @@ impl TraceOpts {
     /// Dependencies drawn as curves between spans.
     pub fn links(mut self, links: impl Into<Vec<TraceLink>>) -> Self {
         self.links = links.into();
+        self
+    }
+
+    /// Unix time of span time 0, so the ruler reads the local clock instead of
+    /// durations. `0.0` keeps durations.
+    pub fn clock_epoch(mut self, epoch: f64) -> Self {
+        self.clock_epoch = epoch;
+        self
+    }
+
+    /// With `clock_epoch`, read the ruler in UTC instead of local time.
+    pub fn utc(mut self, utc: bool) -> Self {
+        self.utc = utc;
         self
     }
 }
@@ -529,6 +559,8 @@ impl Ui<'_> {
         raw_opts.height = opts.height;
         raw_opts.row_height = opts.row_height;
         raw_opts.min_range = opts.min_range;
+        raw_opts.clock_epoch = opts.clock_epoch;
+        raw_opts.utc = opts.utc;
         let mut raw_view = sys::cui_flame_view {
             start: view.start,
             end: view.end,
@@ -634,6 +666,8 @@ impl Ui<'_> {
         raw_opts.marker_count = markers.len() as i32;
         raw_opts.links = links.as_ptr();
         raw_opts.link_count = links.len() as i32;
+        raw_opts.clock_epoch = opts.clock_epoch;
+        raw_opts.utc = opts.utc;
         let mut raw_view = sys::cui_trace_view {
             start: view.start,
             end: view.end,

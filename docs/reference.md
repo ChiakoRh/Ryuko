@@ -315,6 +315,30 @@ pub fn frame<F: FnOnce(&mut Ui)>(&mut self, f: F) -> bool
 ```
 Renders the previous frame and starts the next one. Returns `false` once the window has closed, so `while app.frame(|ui| ...) {}` runs the app.
 
+### `App::set_live_frame`
+```rust
+pub fn set_live_frame<F: FnMut(&mut Ui) + 'static>(&mut self, frame: F)
+```
+Installs the frame function CUI runs while the system holds the loop, such as during a long window-edge drag, so the content follows the new size instead of stretching the last frame. Build the same components here as in the main loop.
+
+### `App::clear_live_frame`
+```rust
+pub fn clear_live_frame(&mut self)
+```
+Goes back to showing the last frame while the system holds the loop.
+
+### `App::set_intercept_close`
+```rust
+pub fn set_intercept_close(&mut self, intercept: bool)
+```
+Asks the loop to keep running when the window is asked to close, so the app can prompt about unsaved work. Pair it with `close_requested`.
+
+### `App::close_requested`
+```rust
+pub fn close_requested(&self) -> bool
+```
+True once after a close request while close interception is on. Call `quit` to let the window close.
+
 ### `App::set_backdrop`
 ```rust
 pub fn set_backdrop(&mut self, backdrop: Backdrop) -> bool
@@ -3799,6 +3823,12 @@ pub fn image_load(&mut self, path: &str) -> Option<(Texture, i32, i32)>
 ```
 A PNG or JPEG from disk; `None` when it could not be read.
 
+### `Ui::image_load_memory`
+```rust
+pub fn image_load_memory(&mut self, data: &[u8]) -> Option<(Texture, i32, i32)>
+```
+A PNG or JPEG held in memory, such as one just downloaded; `None` when it could not be decoded. CUI keeps nothing of `data` afterwards.
+
 ### `Ui::image_update`
 ```rust
 pub fn image_update( &mut self, texture: Texture, x: i32, y: i32, width: i32, height: i32, rgba: &[u8], )
@@ -4755,6 +4785,18 @@ pub fn min_range(mut self, min_range: f64) -> Self
 ```
 The deepest zoom, in seconds.
 
+### `FlameOpts::clock_epoch`
+```rust
+pub fn clock_epoch(mut self, epoch: f64) -> Self
+```
+Unix time of span time 0, so the ruler reads the local clock instead of durations. `0.0` keeps durations.
+
+### `FlameOpts::utc`
+```rust
+pub fn utc(mut self, utc: bool) -> Self
+```
+With `clock_epoch`, read the ruler in UTC instead of local time.
+
 ### `TraceSpan::sort`
 ```rust
 pub fn sort(spans: &mut [TraceSpan])
@@ -4778,6 +4820,18 @@ Moments drawn as lines across every lane.
 pub fn links(mut self, links: impl Into<Vec<TraceLink>>) -> Self
 ```
 Dependencies drawn as curves between spans.
+
+### `TraceOpts::clock_epoch`
+```rust
+pub fn clock_epoch(mut self, epoch: f64) -> Self
+```
+Unix time of span time 0, so the ruler reads the local clock instead of durations. `0.0` keeps durations.
+
+### `TraceOpts::utc`
+```rust
+pub fn utc(mut self, utc: bool) -> Self
+```
+With `clock_epoch`, read the ruler in UTC instead of local time.
 
 ### `WaterfallOpts::dom_loaded`
 ```rust

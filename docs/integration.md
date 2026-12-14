@@ -50,6 +50,14 @@ app.set_backdrop(Backdrop::Translucent);
 app.set_backdrop_opacity(200);
 ```
 
+`app.set_intercept_close(true)` keeps the loop running when the user asks to
+close the window, so the app can prompt about unsaved work; `close_requested`
+returns true once, and `quit` lets it close.
+
+`app.set_live_frame(|ui| ...)` builds the frame CUI runs while the system holds
+the loop during a window resize, so the content follows the new size rather than
+stretching the last frame. `clear_live_frame` goes back to the last frame.
+
 `App::set_custom_title_bar(true)` tells the platform the app draws its own
 caption, then `ui.title_bar(TitleBarOpts::new(), |bar| ...)` provides the
 buttons. `App::run_with_backdrop(desc, backdrop, opacity, frame)` is the loop

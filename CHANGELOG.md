@@ -3,6 +3,33 @@
 All notable changes to Ryuko. The format follows Keep a Changelog; versions use
 semantic versioning.
 
+## 0.6.0 - 2026-12-14
+
+CUI moved 28 upstream commits since the last vendor, and every new public
+function is wrapped. Parity is now 563 of 563 in `cui.h`.
+
+### Added
+
+- `Ui::image_load_memory`: a PNG or JPEG straight from a byte slice, for images
+  that arrive over the network.
+- `FlameOpts::clock_epoch` and `FlameOpts::utc`, and the same on `TraceOpts`:
+  the ruler reads wall-clock time ("14:00", "Sat, Nov 15") instead of
+  durations.
+- `App::set_live_frame` and `App::clear_live_frame`: the frame CUI runs while
+  the system holds the loop during a window resize, so content follows the new
+  size. Panics are stashed and re-raised by the next `App::frame`.
+- `App::set_intercept_close` and `App::close_requested`: ask before closing a
+  window with unsaved work, then quit deliberately.
+
+### Changed
+
+- Vendored CUI is upstream `084e6f3` plus local `4968a0a`, the OpenMono sixth
+  font role cherry-picked from `a86276d`.
+- The software renderer inside CUI gained a work-stealing thread pool and
+  faster primitives; table group rows now consume the fold keys instead of
+  querying focus, so `Table::group_row` takes Left, Right, Enter and Space.
+- Bindings regenerated from the new headers.
+
 ## 0.5.0 - 2026-12-08
 
 CUI moved 61 upstream commits since the last vendor, and every new public

@@ -226,6 +226,24 @@ impl<'a> Ui<'a> {
         (texture != 0).then_some((Texture(texture), width, height))
     }
 
+    /// A PNG or JPEG held in memory, such as one just downloaded; `None` when
+    /// it could not be decoded. CUI keeps nothing of `data` afterwards.
+    pub fn image_load_memory(&mut self, data: &[u8]) -> Option<(Texture, i32, i32)> {
+        let mut width = 0;
+        let mut height = 0;
+        // CUI decodes the bytes during the call and copies what it keeps.
+        let texture = unsafe {
+            sys::cui_image_load_memory(
+                self.raw,
+                data.as_ptr().cast(),
+                data.len(),
+                &mut width,
+                &mut height,
+            )
+        };
+        (texture != 0).then_some((Texture(texture), width, height))
+    }
+
     /// Replaces a rectangle of an RGBA8 texture; `rgba` must hold
     /// `width * height * 4` bytes.
     pub fn image_update(

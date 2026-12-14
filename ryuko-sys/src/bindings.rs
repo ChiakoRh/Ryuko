@@ -3164,6 +3164,15 @@ unsafe extern "C" {
     ) -> cui_texture;
 }
 unsafe extern "C" {
+    pub fn cui_image_load_memory(
+        ui: *mut cui_ctx,
+        data: *const ::std::os::raw::c_void,
+        size: usize,
+        w: *mut ::std::os::raw::c_int,
+        h: *mut ::std::os::raw::c_int,
+    ) -> cui_texture;
+}
+unsafe extern "C" {
     pub fn cui_image_destroy(ui: *mut cui_ctx, tex: cui_texture);
 }
 #[repr(C)]
@@ -9865,11 +9874,13 @@ pub struct cui_flame_opts {
     pub min_range: f64,
     pub colors: *const cui_color,
     pub color_count: ::std::os::raw::c_int,
+    pub clock_epoch: f64,
+    pub utc: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 #[cfg(not(target_arch = "wasm32"))]
 const _: () = {
-    ["Size of cui_flame_opts"][::std::mem::size_of::<cui_flame_opts>() - 48usize];
+    ["Size of cui_flame_opts"][::std::mem::size_of::<cui_flame_opts>() - 64usize];
     ["Alignment of cui_flame_opts"][::std::mem::align_of::<cui_flame_opts>() - 8usize];
     ["Offset of field: cui_flame_opts::__"][::std::mem::offset_of!(cui_flame_opts, __) - 0usize];
     ["Offset of field: cui_flame_opts::width"]
@@ -9884,6 +9895,9 @@ const _: () = {
         [::std::mem::offset_of!(cui_flame_opts, colors) - 32usize];
     ["Offset of field: cui_flame_opts::color_count"]
         [::std::mem::offset_of!(cui_flame_opts, color_count) - 40usize];
+    ["Offset of field: cui_flame_opts::clock_epoch"]
+        [::std::mem::offset_of!(cui_flame_opts, clock_epoch) - 48usize];
+    ["Offset of field: cui_flame_opts::utc"][::std::mem::offset_of!(cui_flame_opts, utc) - 56usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -11594,11 +11608,13 @@ pub struct cui_trace_opts {
     pub link_count: ::std::os::raw::c_int,
     pub colors: *const cui_color,
     pub color_count: ::std::os::raw::c_int,
+    pub clock_epoch: f64,
+    pub utc: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 #[cfg(not(target_arch = "wasm32"))]
 const _: () = {
-    ["Size of cui_trace_opts"][::std::mem::size_of::<cui_trace_opts>() - 72usize];
+    ["Size of cui_trace_opts"][::std::mem::size_of::<cui_trace_opts>() - 88usize];
     ["Alignment of cui_trace_opts"][::std::mem::align_of::<cui_trace_opts>() - 8usize];
     ["Offset of field: cui_trace_opts::__"][::std::mem::offset_of!(cui_trace_opts, __) - 0usize];
     ["Offset of field: cui_trace_opts::width"]
@@ -11619,6 +11635,9 @@ const _: () = {
         [::std::mem::offset_of!(cui_trace_opts, colors) - 56usize];
     ["Offset of field: cui_trace_opts::color_count"]
         [::std::mem::offset_of!(cui_trace_opts, color_count) - 64usize];
+    ["Offset of field: cui_trace_opts::clock_epoch"]
+        [::std::mem::offset_of!(cui_trace_opts, clock_epoch) - 72usize];
+    ["Offset of field: cui_trace_opts::utc"][::std::mem::offset_of!(cui_trace_opts, utc) - 80usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -13714,7 +13733,22 @@ unsafe extern "C" {
     ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
+    pub fn cui_app_set_live_frame(
+        app: *mut cui_app,
+        frame: ::std::option::Option<
+            unsafe extern "C" fn(ui: *mut cui_ctx, user: *mut ::std::os::raw::c_void),
+        >,
+        user: *mut ::std::os::raw::c_void,
+    );
+}
+unsafe extern "C" {
     pub fn cui_app_quit(app: *mut cui_app);
+}
+unsafe extern "C" {
+    pub fn cui_app_set_intercept_close(app: *mut cui_app, intercept: bool);
+}
+unsafe extern "C" {
+    pub fn cui_app_close_requested(app: *mut cui_app) -> bool;
 }
 unsafe extern "C" {
     pub fn cui_app_set_title(app: *mut cui_app, title: *const ::std::os::raw::c_char);
