@@ -811,7 +811,11 @@ fn p6_dev_views_build_a_frame_and_report_no_input() {
             tone: Tone::Info,
         },
     ];
-    let edges = vec![GraphEdge { from: 0, to: 1 }];
+    let edges = vec![GraphEdge {
+        from: 0,
+        to: 1,
+        ..Default::default()
+    }];
     let items = vec![
         TestItem {
             name: "p6".to_string(),

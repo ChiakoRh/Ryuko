@@ -36,6 +36,8 @@ pub struct Strings {
     pub weekday_short: [String; 7],
     pub weekday_min: [String; 7],
     pub today: String,
+    /// Put the day before the month ("15 Nov").
+    pub day_first: bool,
 }
 
 fn owned<const N: usize>(list: [&str; N]) -> [String; N] {
@@ -74,6 +76,7 @@ impl Default for Strings {
             weekday_short: owned(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]),
             weekday_min: owned(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]),
             today: String::from("Today"),
+            day_first: false,
         }
     }
 }
@@ -116,6 +119,7 @@ impl StringsStore {
             *slot = push(text);
         }
         raw.today = push(&strings.today);
+        raw.day_first = strings.day_first;
 
         Self {
             _owned: owned,
@@ -162,6 +166,7 @@ impl Context {
             weekday_short: raw.weekday_short.map(copy),
             weekday_min: raw.weekday_min.map(copy),
             today: copy(raw.today),
+            day_first: raw.day_first,
         })
     }
 }

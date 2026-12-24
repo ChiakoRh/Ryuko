@@ -303,6 +303,18 @@ pub fn backdrop_opacity(mut self, opacity: u8) -> Self
 ```
 How much of the desktop shows through `Backdrop::Translucent`; 0 is transparent, 255 opaque.
 
+### `AppDesc::fullscreen`
+```rust
+pub fn fullscreen(mut self, fullscreen: bool) -> Self
+```
+Opens the window fullscreen; `App::fullscreen` does the same later.
+
+### `AppDesc::load_system_cjk`
+```rust
+pub fn load_system_cjk(mut self, load: bool) -> Self
+```
+Loads the system's CJK font as a fallback of the text roles.
+
 ### `App::run_with_backdrop`
 ```rust
 pub fn run_with_backdrop<F: FnMut(&mut Ui)>( desc: AppDesc, backdrop: Backdrop, backdrop_opacity: u8, mut f: F, ) -> i32
@@ -338,6 +350,30 @@ Asks the loop to keep running when the window is asked to close, so the app can 
 pub fn close_requested(&self) -> bool
 ```
 True once after a close request while close interception is on. Call `quit` to let the window close.
+
+### `App::fullscreen`
+```rust
+pub fn fullscreen(&mut self)
+```
+Fills the display with the window's content, without title bar or taskbar.
+
+### `App::wake`
+```rust
+pub fn wake(&self)
+```
+Ends the window loop's wait so a worker's published result is drawn without waiting for input.
+
+### `App::set_sw_threads`
+```rust
+pub fn set_sw_threads(&mut self, threads: i32)
+```
+How many threads the software renderer draws with, 1 to 32. Does nothing when a GPU backend draws.
+
+### `App::native_display`
+```rust
+pub fn native_display(&self) -> *mut c_void
+```
+The platform display the window belongs to (X11 `Display*` or Wayland `wl_display*`), or null elsewhere. The app keeps it.
 
 ### `App::set_backdrop`
 ```rust
@@ -392,6 +428,12 @@ Whether this key-down repeats a physically held key.
 pub fn key_action_down(&self, key: Key) -> bool
 ```
 Whether `key` is held and still eligible for default actions.
+
+### `Context::headless_with_system_cjk`
+```rust
+pub fn headless_with_system_cjk(width: i32, height: i32) -> Self
+```
+Like `headless`, loading the system's CJK font as a fallback of the text roles.
 
 ### `Context::set_renderer`
 ```rust
@@ -2701,6 +2743,12 @@ pub fn add_font_fallback(&mut self, font: Font, fallback: Font)
 ```
 Falls back to `fallback` for glyphs `font` does not have.
 
+### `Ui::add_system_font_fallback`
+```rust
+pub fn add_system_font_fallback(&mut self) -> Font
+```
+Loads the system's CJK font and makes it a fallback of the text roles. Returns `Font::NONE` when the system has none.
+
 ### `Ui::measure_text`
 ```rust
 pub fn measure_text(&self, text: &str, size: f32, role: FontRole) -> TextMetrics
@@ -3574,6 +3622,18 @@ What the edge fade blends into; defaults to the nearest opaque box.
 pub fn vertical(mut self, vertical: bool) -> Self
 ```
 Side by side instead of stacked.
+
+### `TabsOpts::badges`
+```rust
+pub fn badges<I, S>(mut self, badges: I) -> Self where I: IntoIterator<Item = S>, S: Into<String>,
+```
+Text badges after each label, aligned with the tab items; empty entries are omitted.
+
+### `TabsOpts::size`
+```rust
+pub fn size(mut self, size: ControlSize) -> Self
+```
+The tab height; `ControlSize::Md` by default.
 
 ### `ListItemOpts::avatar`
 ```rust
@@ -4832,6 +4892,12 @@ Unix time of span time 0, so the ruler reads the local clock instead of duration
 pub fn utc(mut self, utc: bool) -> Self
 ```
 With `clock_epoch`, read the ruler in UTC instead of local time.
+
+### `TraceOpts::gutter_width`
+```rust
+pub fn gutter_width(mut self, width: f32) -> Self
+```
+Lane-name column width in points; `0.0` uses 150 (96 below 560 wide).
 
 ### `WaterfallOpts::dom_loaded`
 ```rust

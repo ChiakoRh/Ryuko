@@ -76,6 +76,12 @@ impl Ui<'_> {
         unsafe { sys::cui_font_add_fallback(self.raw, font.0, fallback.0) };
     }
 
+    /// Loads the system's CJK font and makes it a fallback of the text roles.
+    /// Returns `Font::NONE` when the system has none.
+    pub fn add_system_font_fallback(&mut self) -> Font {
+        Font(unsafe { sys::cui_font_add_system_fallback(self.raw) })
+    }
+
     /// Measures one line of text in `role` at `size`, in points.
     pub fn measure_text(&self, text: &str, size: f32, role: FontRole) -> TextMetrics {
         let text = CString::new(text.replace('\0', "")).unwrap_or_default();

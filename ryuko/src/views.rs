@@ -427,11 +427,36 @@ pub struct GraphNode {
     pub tone: Tone,
 }
 
-/// One directed edge, from an earlier node to a later one.
+/// How a dependency graph edge is stroked. Mirrors `cui_graph_edge_style`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GraphEdgeStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl GraphEdgeStyle {
+    pub(crate) fn raw(self) -> sys::cui_graph_edge_style {
+        match self {
+            GraphEdgeStyle::Solid => sys::cui_graph_edge_style_CUI_GRAPH_EDGE_SOLID,
+            GraphEdgeStyle::Dashed => sys::cui_graph_edge_style_CUI_GRAPH_EDGE_DASHED,
+            GraphEdgeStyle::Dotted => sys::cui_graph_edge_style_CUI_GRAPH_EDGE_DOTTED,
+        }
+    }
+}
+
+/// One directed edge, from an earlier node to a later one.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphEdge {
     pub from: i32,
     pub to: i32,
+    /// Stroke width multiplier; `0.0` is 1.0, positive clamped to 0.5..4.0.
+    pub weight: f32,
+    /// A short label drawn in a pill at the edge's midpoint.
+    pub label: Option<String>,
+    pub style: GraphEdgeStyle,
+    pub tone: Tone,
 }
 
 /// Options for `graph_view`. Mirrors `cui_graph_opts` without `selected`,
@@ -493,9 +518,15 @@ impl Ui<'_> {
         }
         let raw_edges: Vec<sys::cui_graph_edge> = edges
             .iter()
-            .map(|edge| sys::cui_graph_edge {
-                from: edge.from,
-                to: edge.to,
+            .map(|edge| {
+                let mut raw: sys::cui_graph_edge = zeroed();
+                raw.from = edge.from;
+                raw.to = edge.to;
+                raw.weight = edge.weight;
+                raw.label = string(self.arena, edge.label.as_deref());
+                raw.style = edge.style.raw();
+                raw.tone = edge.tone.raw();
+                raw
             })
             .collect();
         let mut options: sys::cui_graph_opts = zeroed();

@@ -185,10 +185,10 @@ pub use ui::{
 pub use views::{
     ApiEndpoint, ApiExplorerOpts, ApiExplorerResult, ApiParam, BlameCommit, BlameOpts, BlameResult,
     CommitEntry, CommitGraphOpts, CommitGraphResult, Diagnostic, FeatureFlag, FeatureFlagsOpts,
-    FeatureFlagsResult, GraphEdge, GraphNode, GraphResult, GraphViewOpts, JobStatus, KeymapBinding,
-    KeymapOpts, KeymapResult, PipelineJob, PipelineOpts, PipelineResult, ProblemsOpts,
-    ProblemsResult, Severity, StackFrame, StackTraceOpts, StackTraceResult, TestExplorerOpts,
-    TestExplorerResult, TestItem,
+    FeatureFlagsResult, GraphEdge, GraphEdgeStyle, GraphNode, GraphResult, GraphViewOpts,
+    JobStatus, KeymapBinding, KeymapOpts, KeymapResult, PipelineJob, PipelineOpts, PipelineResult,
+    ProblemsOpts, ProblemsResult, Severity, StackFrame, StackTraceOpts, StackTraceResult,
+    TestExplorerOpts, TestExplorerResult, TestItem,
 };
 pub use viz::{
     BarListOpts, CalendarHeatmapOpts, FunnelOpts, HeatmapOpts, MeterPart, PatternMeterOpts,

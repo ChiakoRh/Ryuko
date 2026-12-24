@@ -130,6 +130,10 @@ pub struct FlameResult {
     pub hovered: i32,
     /// The span zoomed to this frame, or `-1`.
     pub zoomed: i32,
+    /// The pointer is over the graph or ruler, and not panning.
+    pub has_hover_time: bool,
+    /// The time under the pointer, in span time; `0.0` otherwise.
+    pub hover_time: f64,
 }
 
 /// One lane of a `trace_view`.
@@ -279,6 +283,7 @@ pub struct TraceOpts {
     links: Vec<TraceLink>,
     clock_epoch: f64,
     utc: bool,
+    gutter_width: f32,
 }
 
 impl TraceOpts {
@@ -326,6 +331,12 @@ impl TraceOpts {
         self.utc = utc;
         self
     }
+
+    /// Lane-name column width in points; `0.0` uses 150 (96 below 560 wide).
+    pub fn gutter_width(mut self, width: f32) -> Self {
+        self.gutter_width = width;
+        self
+    }
 }
 
 /// What a `trace_view` reported this frame. Mirrors `cui_trace_result`.
@@ -335,6 +346,11 @@ pub struct TraceResult {
     pub view_changed: bool,
     pub hovered: i32,
     pub hovered_link: i32,
+    pub hovered_track: i32,
+    /// The pointer is over the rows, markers or ruler, and not panning.
+    pub has_hover_time: bool,
+    /// The time under the pointer, in span time; `0.0` otherwise.
+    pub hover_time: f64,
 }
 
 /// One request of a `waterfall`.
@@ -586,6 +602,8 @@ impl Ui<'_> {
             view_changed: result.view_changed,
             hovered: result.hovered,
             zoomed: result.zoomed,
+            has_hover_time: result.has_hover_time,
+            hover_time: result.hover_time,
         }
     }
 
@@ -668,6 +686,7 @@ impl Ui<'_> {
         raw_opts.link_count = links.len() as i32;
         raw_opts.clock_epoch = opts.clock_epoch;
         raw_opts.utc = opts.utc;
+        raw_opts.gutter_width = opts.gutter_width;
         let mut raw_view = sys::cui_trace_view {
             start: view.start,
             end: view.end,
@@ -703,6 +722,9 @@ impl Ui<'_> {
             view_changed: result.view_changed,
             hovered: result.hovered,
             hovered_link: result.hovered_link,
+            hovered_track: result.hovered_track,
+            has_hover_time: result.has_hover_time,
+            hover_time: result.hover_time,
         }
     }
 

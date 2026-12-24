@@ -72,6 +72,8 @@ pub struct AppDesc {
     fixed_size: bool,
     backdrop: Backdrop,
     backdrop_opacity: u8,
+    fullscreen: bool,
+    load_system_cjk: bool,
 }
 
 impl AppDesc {
@@ -83,6 +85,8 @@ impl AppDesc {
             fixed_size: false,
             backdrop: Backdrop::None,
             backdrop_opacity: 0,
+            fullscreen: false,
+            load_system_cjk: false,
         }
     }
 
@@ -107,6 +111,18 @@ impl AppDesc {
     /// transparent, 255 opaque.
     pub fn backdrop_opacity(mut self, opacity: u8) -> Self {
         self.backdrop_opacity = opacity;
+        self
+    }
+
+    /// Opens the window fullscreen; `App::fullscreen` does the same later.
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
+        self
+    }
+
+    /// Loads the system's CJK font as a fallback of the text roles.
+    pub fn load_system_cjk(mut self, load: bool) -> Self {
+        self.load_system_cjk = load;
         self
     }
 }
@@ -154,6 +170,8 @@ impl App {
         raw.width = desc.width;
         raw.height = desc.height;
         raw.fixed_size = desc.fixed_size;
+        raw.fullscreen = desc.fullscreen;
+        raw.load_system_cjk = desc.load_system_cjk;
 
         // CUI copies the title while creating the window.
         let app = unsafe {
@@ -247,6 +265,29 @@ impl App {
     pub fn set_title(&mut self, title: &str) {
         let title = CString::new(title.replace('\0', "")).unwrap_or_default();
         unsafe { sys::cui_app_set_title(self.raw, title.as_ptr()) };
+    }
+
+    /// Fills the display with the window's content, without title bar or taskbar.
+    pub fn fullscreen(&mut self) {
+        unsafe { sys::cui_app_fullscreen(self.raw) };
+    }
+
+    /// Ends the window loop's wait so a worker's published result is drawn
+    /// without waiting for input.
+    pub fn wake(&self) {
+        unsafe { sys::cui_app_wake(self.raw) };
+    }
+
+    /// How many threads the software renderer draws with, 1 to 32. Does
+    /// nothing when a GPU backend draws.
+    pub fn set_sw_threads(&mut self, threads: i32) {
+        unsafe { sys::cui_app_set_sw_threads(self.raw, threads) };
+    }
+
+    /// The platform display the window belongs to (X11 `Display*` or Wayland
+    /// `wl_display*`), or null elsewhere. The app keeps it.
+    pub fn native_display(&self) -> *mut c_void {
+        unsafe { sys::cui_app_native_display(self.raw) }
     }
 
     /// Requests a background material. Returns true when it is applied now or
@@ -488,11 +529,22 @@ pub struct Context {
 
 impl Context {
     pub fn headless(width: i32, height: i32) -> Self {
+        Self::headless_with_cjk(width, height, false)
+    }
+
+    /// Like `headless`, loading the system's CJK font as a fallback of the
+    /// text roles.
+    pub fn headless_with_system_cjk(width: i32, height: i32) -> Self {
+        Self::headless_with_cjk(width, height, true)
+    }
+
+    fn headless_with_cjk(width: i32, height: i32, load_system_cjk: bool) -> Self {
         let sw = unsafe { sys::cui_sw_create() };
         assert!(!sw.is_null(), "cui_sw_create failed");
 
         let mut desc: sys::cui_ctx_desc = unsafe { mem::zeroed() };
         desc.renderer = unsafe { sys::cui_sw_iface(sw) };
+        desc.load_system_cjk = load_system_cjk;
         let raw = unsafe { sys::cui_create(&desc) };
         assert!(!raw.is_null(), "cui_create failed");
 

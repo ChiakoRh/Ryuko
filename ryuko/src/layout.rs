@@ -3,7 +3,7 @@ use std::mem;
 use ryuko_sys as sys;
 
 use crate::canvas::Color;
-use crate::ui::{Size, Ui};
+use crate::ui::{ControlSize, Size, Ui};
 
 /// Options for `card`. Mirrors `cui_card_opts`.
 #[derive(Clone, Debug, Default)]
@@ -187,6 +187,8 @@ pub enum TabsVariant {
 pub struct TabsOpts {
     variant: TabsVariant,
     full_width: bool,
+    badges: Vec<String>,
+    size: ControlSize,
 }
 
 impl TabsOpts {
@@ -201,6 +203,23 @@ impl TabsOpts {
 
     pub fn full_width(mut self, full_width: bool) -> Self {
         self.full_width = full_width;
+        self
+    }
+
+    /// Text badges after each label, aligned with the tab items; empty
+    /// entries are omitted.
+    pub fn badges<I, S>(mut self, badges: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.badges = badges.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The tab height; `ControlSize::Md` by default.
+    pub fn size(mut self, size: ControlSize) -> Self {
+        self.size = size;
         self
     }
 }
@@ -542,7 +561,21 @@ impl<'a> Ui<'a> {
             TabsVariant::Pill => sys::cui_tabs_variant_CUI_TABS_PILL,
         };
         raw.full_width = opts.full_width;
+        raw.size = opts.size.raw();
         let items = self.cstr_array(items);
+        let badge_ptrs: Vec<*const std::os::raw::c_char> = opts
+            .badges
+            .iter()
+            .map(|badge| {
+                if badge.is_empty() {
+                    std::ptr::null()
+                } else {
+                    self.arena.cstr(badge)
+                }
+            })
+            .collect();
+        let badges = self.arena.array(badge_ptrs);
+        raw.badges = badges.as_ptr();
         let id = self.arena.cstr(id);
         unsafe {
             sys::cui_tabs_ex(

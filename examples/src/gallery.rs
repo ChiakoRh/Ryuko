@@ -2696,10 +2696,26 @@ pub fn run(id: &str, ui: &mut Ui, state: &mut State) {
                 },
             ];
             let edges = vec![
-                GraphEdge { from: 0, to: 1 },
-                GraphEdge { from: 1, to: 2 },
-                GraphEdge { from: 3, to: 0 },
-                GraphEdge { from: 4, to: 0 },
+                GraphEdge {
+                    from: 0,
+                    to: 1,
+                    ..Default::default()
+                },
+                GraphEdge {
+                    from: 1,
+                    to: 2,
+                    ..Default::default()
+                },
+                GraphEdge {
+                    from: 3,
+                    to: 0,
+                    ..Default::default()
+                },
+                GraphEdge {
+                    from: 4,
+                    to: 0,
+                    ..Default::default()
+                },
             ];
             let mut selected = state.node_selected;
             ui.graph_view(

@@ -45,7 +45,7 @@ unbalanced, and an API that is safe by default.
 - **Options are builders.** Every `*_opts` struct in CUI has a Rust mirror with
   `Default`, so you name only what you change.
 - **The whole surface is wrapped.** Every public function in `cui.h` has a safe
-  counterpart, 563 of 563, and `tools/coverage.py` fails when one is missed.
+  counterpart, 564 of 564, and `tools/coverage.py` fails when one is missed.
 - **Headless by design.** A `Context` draws to memory, so tests and documentation
   images are real frames, not mockups.
 
@@ -117,7 +117,7 @@ does not add one.
 
 ```
 ryuko-sys/            raw FFI, the native build (cc), bindgen at build time
-  upstream/cui/     vendored CUI 1.5.0 at upstream 084e6f3 plus the local OpenMono commit
+  upstream/cui/     vendored CUI 1.5.0 at upstream 480abe6 plus the local OpenMono commit
 ryuko/                the safe API: App, Context, Ui, option types, widgets
 examples/           runnable demos; all but `hello` write a PNG
 assets/             the Ryuko mark and the screenshots on this page
@@ -222,7 +222,7 @@ cargo test --workspace
 - **Windows first.** Linux and macOS have build paths in `build.rs` and CUI
   supports both, but no one has run Ryuko there yet.
 - **CUI is pinned.** `ryuko-sys/upstream/cui` is CUI 1.5.0 at upstream
-  `084e6f3` plus `4968a0a`, a local commit that adds the OpenMono sixth font
+  `480abe6` plus `d37fc91`, a local commit that adds the OpenMono sixth font
   role. Updating it means replacing that copy deliberately and regenerating
   the bindings.
 - **One thread.** `App`, `Context` and `Ui` are `!Send` and `!Sync`, because CUI

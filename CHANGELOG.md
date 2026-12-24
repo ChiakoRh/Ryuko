@@ -3,6 +3,33 @@
 All notable changes to Ryuko. The format follows Keep a Changelog; versions use
 semantic versioning.
 
+## Unreleased
+
+CUI moved 77 upstream commits since the 0.6.0 vendor, and every new public
+function is wrapped. Parity is now 564 of 564 in `cui.h`. Local only: no
+version bump, tag, push, or release.
+
+### Added
+
+- `Ui::add_system_font_fallback`: load the system's CJK font as a fallback of
+  the text roles; `AppDesc::load_system_cjk`,
+  `Context::headless_with_system_cjk` and `cui_ctx_desc.load_system_cjk`.
+- Window state: `App::fullscreen`, `AppDesc::fullscreen`, `App::wake`,
+  `App::set_sw_threads` and `App::native_display`.
+- `Strings::day_first`: day before month in the date strings.
+- `TabsOpts::badges` and `TabsOpts::size`.
+- `GraphEdgeStyle` (`Solid`, `Dashed`, `Dotted`) and the new `GraphEdge`
+  fields `weight`, `label`, `style` and `tone`.
+- `FlameResult::has_hover_time` / `hover_time`, `TraceResult::hovered_track`,
+  `has_hover_time` / `hover_time`, and `TraceOpts::gutter_width`.
+
+### Changed
+
+- Vendored CUI is upstream `480abe6` plus local `d37fc91`, the OpenMono sixth
+  font role cherry-picked from `4968a0a`.
+- `cui_input_text` strips ASCII control characters; regex and the software
+  renderer gained upstream fixes.
+
 ## 0.6.0 - 2026-12-14
 
 CUI moved 28 upstream commits since the last vendor, and every new public

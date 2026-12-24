@@ -3,10 +3,11 @@
 
 use ryuko::{
     regex_search, AppDesc, Backdrop, BoardCap, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath,
-    ButtonOpts, CanvasOpts, Column, Command, Context, FlameOpts, FlameSpan, FlameView, JsonOpts,
-    Log, LogLevel, NodeView, Platform, QueryType, Rect, Renderer, Size, TableGroupRowOpts,
-    TableOpts, Terminal, TextBuffer, TextureFormat, ThemeMode, TitleBarHit, TitleBarOpts,
-    TraceOpts, TraceSpan, TraceTrack, TraceView, WindowFrame, REGEX_ICASE,
+    ButtonOpts, CanvasOpts, Column, Command, Context, ControlSize, FlameOpts, FlameSpan, FlameView,
+    GraphEdge, GraphEdgeStyle, GraphNode, GraphViewOpts, JsonOpts, Log, LogLevel, NodeView,
+    Platform, QueryType, Rect, Renderer, Size, Strings, TableGroupRowOpts, TableOpts, TabsOpts,
+    Terminal, TextBuffer, TextureFormat, ThemeMode, TitleBarHit, TitleBarOpts, Tone, TraceOpts,
+    TraceSpan, TraceTrack, TraceView, WindowFrame, REGEX_ICASE,
 };
 
 fn frame(ctx: &mut Context, f: impl FnOnce(&mut ryuko::Ui)) {
@@ -498,7 +499,9 @@ fn app_desc_carries_a_backdrop() {
     let desc = AppDesc::new("backdrop")
         .size(320, 200)
         .backdrop(Backdrop::Translucent)
-        .backdrop_opacity(128);
+        .backdrop_opacity(128)
+        .fullscreen(true)
+        .load_system_cjk(true);
     assert_eq!(Backdrop::default(), Backdrop::None);
     drop(desc);
 }
@@ -529,7 +532,9 @@ fn flame_and_trace_take_a_clock() {
             .height(200.0)
             .clock_epoch(1_700_000_000.0)
             .utc(true);
-        let _ = ui.flame_graph("flame", &spans, &mut view, &mut selected, opts);
+        let res = ui.flame_graph("flame", &spans, &mut view, &mut selected, opts);
+        assert!(!res.has_hover_time);
+        assert_eq!(res.hover_time, 0.0);
     });
 
     let mut tview = TraceView::default();
@@ -540,8 +545,9 @@ fn flame_and_trace_take_a_clock() {
         let opts = TraceOpts::new()
             .height(200.0)
             .clock_epoch(1_700_000_000.0)
-            .utc(false);
-        let _ = ui.trace_view(
+            .utc(false)
+            .gutter_width(120.0);
+        let res = ui.trace_view(
             "trace",
             &mut tracks,
             &tspan,
@@ -549,5 +555,70 @@ fn flame_and_trace_take_a_clock() {
             &mut tselected,
             opts,
         );
+        assert_eq!(res.hovered_track, -1);
+        assert!(!res.has_hover_time);
+        assert_eq!(res.hover_time, 0.0);
     });
+}
+
+#[test]
+fn tabs_take_badges_and_a_size() {
+    let mut ctx = Context::headless(400, 200);
+    let mut index = 0;
+    frame(&mut ctx, |ui| {
+        let _ = ui.tabs(
+            "tabs",
+            &["One", "Two"],
+            &mut index,
+            TabsOpts::new().badges(["3", ""]).size(ControlSize::Sm),
+        );
+    });
+}
+
+#[test]
+fn graph_edges_take_weight_label_style_and_tone() {
+    let mut ctx = Context::headless(500, 300);
+    let nodes = [
+        GraphNode {
+            label: String::from("a"),
+            detail: None,
+            tone: Tone::Neutral,
+        },
+        GraphNode {
+            label: String::from("b"),
+            detail: None,
+            tone: Tone::Neutral,
+        },
+    ];
+    let edges = [GraphEdge {
+        from: 0,
+        to: 1,
+        weight: 2.0,
+        label: Some(String::from("calls")),
+        style: GraphEdgeStyle::Dashed,
+        tone: Tone::Info,
+    }];
+    frame(&mut ctx, |ui| {
+        let _ = ui.graph_view("graph", &nodes, &edges, None, GraphViewOpts::new());
+    });
+}
+
+#[test]
+fn strings_day_first_round_trips() {
+    let mut ctx = Context::headless(200, 120);
+    let custom = Strings {
+        day_first: true,
+        ..Strings::default()
+    };
+    ctx.set_strings(custom);
+    assert!(ctx.strings().expect("strings were set").day_first);
+}
+
+#[test]
+fn system_cjk_fallback_is_available() {
+    let mut ctx = Context::headless(200, 120);
+    frame(&mut ctx, |ui| {
+        let _ = ui.add_system_font_fallback();
+    });
+    let _ = Context::headless_with_system_cjk(200, 120);
 }
