@@ -3,11 +3,10 @@
 All notable changes to Ryuko. The format follows Keep a Changelog; versions use
 semantic versioning.
 
-## Unreleased
+## 0.7.0 - 2026-12-25
 
-CUI moved 77 upstream commits since the 0.6.0 vendor, and every new public
-function is wrapped. Parity is now 564 of 564 in `cui.h`. Local only: no
-version bump, tag, push, or release.
+CUI moved to 1.6.0 since the 0.6.0 vendor, and every new public function is
+wrapped. Parity is now 564 of 564 in `cui.h`.
 
 ### Added
 
@@ -25,8 +24,9 @@ version bump, tag, push, or release.
 
 ### Changed
 
-- Vendored CUI is upstream `480abe6` plus local `d37fc91`, the OpenMono sixth
-  font role cherry-picked from `4968a0a`.
+- Vendored CUI is release `v1.6.0` at upstream `29d34e4` plus local `0de6b8c`,
+  the OpenMono sixth font role cherry-picked from `d37fc91` (itself from
+  `4968a0a`). Includes CUI 1.6.0's macOS fullscreen fixes.
 - `cui_input_text` strips ASCII control characters; regex and the software
   renderer gained upstream fixes.
 

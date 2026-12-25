@@ -33,7 +33,7 @@
 
 </div>
 
-Ryuko wraps [CUI](https://github.com/yappologistic/CUI) 1.5.0, a UI library in C99
+Ryuko wraps [CUI](https://github.com/yappologistic/CUI) 1.6.0, a UI library in C99
 that draws every component itself. The C engine is vendored and untouched; Ryuko
 adds the Rust side: typed option builders, container closures that cannot be left
 unbalanced, and an API that is safe by default.
@@ -107,7 +107,7 @@ Ryuko is a wrapper, not a new toolkit. It does not reimplement layout, text or
 painting, and it adds no second renderer. Everything CUI can do is one layer away,
 and everything Ryuko exposes is the same component with a Rust signature.
 
-It is not a stable API yet: the version is `0.6`, and option structs follow CUI's
+It is not a stable API yet: the version is `0.7`, and option structs follow CUI's
 own `*_opts` structs, so they move when the vendored version moves. It is not a
 replacement for a
 retained-mode toolkit such as GTK or Qt: CUI has no accessibility tree, and Ryuko
@@ -117,7 +117,7 @@ does not add one.
 
 ```
 ryuko-sys/            raw FFI, the native build (cc), bindgen at build time
-  upstream/cui/     vendored CUI 1.5.0 at upstream 480abe6 plus the local OpenMono commit
+  upstream/cui/     vendored CUI 1.6.0 at v1.6.0 plus the local OpenMono commit
 ryuko/                the safe API: App, Context, Ui, option types, widgets
 examples/           runnable demos; all but `hello` write a PNG
 assets/             the Ryuko mark and the screenshots on this page
@@ -210,7 +210,7 @@ cargo test --workspace
 
 ## Limitations
 
-- **The API is 0.6 and will change.** Names follow CUI's, but nothing is frozen.
+- **The API is 0.7 and will change.** Names follow CUI's, but nothing is frozen.
 - **Media is image only.** CUI has no video or audio widget; `Texture`, `image`,
   `image_viewer`, `cropper` and `image_compare` are wrapped.
 - **Parity is pinned to the vendored header.** Every function in the current
@@ -221,10 +221,10 @@ cargo test --workspace
   accessible to blind users.
 - **Windows first.** Linux and macOS have build paths in `build.rs` and CUI
   supports both, but no one has run Ryuko there yet.
-- **CUI is pinned.** `ryuko-sys/upstream/cui` is CUI 1.5.0 at upstream
-  `480abe6` plus `d37fc91`, a local commit that adds the OpenMono sixth font
-  role. Updating it means replacing that copy deliberately and regenerating
-  the bindings.
+- **CUI is pinned.** `ryuko-sys/upstream/cui` is CUI 1.6.0 at upstream
+  `v1.6.0` (`29d34e4`) plus `0de6b8c`, a local commit that adds the OpenMono
+  sixth font role. Updating it means replacing that copy deliberately and
+  regenerating the bindings.
 - **One thread.** `App`, `Context` and `Ui` are `!Send` and `!Sync`, because CUI
   is not thread-safe.
 

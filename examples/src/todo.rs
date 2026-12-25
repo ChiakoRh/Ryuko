@@ -29,7 +29,7 @@ fn main() {
             done: false,
         },
         Todo {
-            text: "Publish 0.6.0".into(),
+            text: "Publish 0.7.0".into(),
             done: false,
         },
     ];

@@ -4076,7 +4076,7 @@ pub fn run(id: &str, ui: &mut Ui, state: &mut State) {
                 "sources",
                 &[
                     Source::new("https://github.com/yappologistic/CUI")
-                        .title("CUI 1.5.0")
+                        .title("CUI 1.6.0")
                         .snippet("the C engine, MIT"),
                     Source::new("https://docs.rs/ryuko").title("Ryuko on docs.rs"),
                 ],

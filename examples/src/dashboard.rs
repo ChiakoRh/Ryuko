@@ -142,7 +142,7 @@ fn sidebar(ui: &mut Ui) {
                 ui.button(label, opts);
             }
             ui.spacer();
-            ui.muted("CUI 1.5.0 · MIT");
+            ui.muted("CUI 1.6.0 · MIT");
         },
     );
 }
