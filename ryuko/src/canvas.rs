@@ -223,6 +223,24 @@ impl Canvas {
         unsafe { sys::cui_draw_circle(self.raw, center, radius, color.0) };
     }
 
+    /// Claims a trackpad pinch over `rect` for `id`; call it from the paint
+    /// callback. It may share the id of a wheel region.
+    pub fn pinch_region(&mut self, id: &str, rect: Rect) {
+        let id = CString::new(id.replace('\0', "")).unwrap_or_default();
+        let raw_id = unsafe { sys::cui_make_id(self.raw, id.as_ptr()) };
+        unsafe { sys::cui_pinch_region(self.raw, raw_id, rect.into()) };
+    }
+
+    /// The pinch factor aimed at `id` this frame, to multiply the zoom by, or
+    /// `None`. Consumes it.
+    pub fn pinch_take(&mut self, id: &str) -> Option<f32> {
+        let id = CString::new(id.replace('\0', "")).unwrap_or_default();
+        let raw_id = unsafe { sys::cui_make_id(self.raw, id.as_ptr()) };
+        let mut scale = 0.0f32;
+        let taken = unsafe { sys::cui_pinch_take(self.raw, raw_id, &mut scale) };
+        taken.then_some(scale)
+    }
+
     /// Draws a Lucide icon centered in `rect`, by its CUI icon name.
     pub fn icon(&mut self, name: &str, rect: Rect, size: f32, color: Color) {
         let name = CString::new(name.replace('\0', "")).unwrap_or_default();

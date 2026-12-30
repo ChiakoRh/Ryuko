@@ -135,6 +135,7 @@ static cui_interact cui__toggle_row(cui_ctx *ui, cui_id id, int kind, bool check
     }
     cui__close(ui);
     ui->last_id = id;
+    ui->last_node = row;
     return r;
 }
 
@@ -142,8 +143,11 @@ bool cui_checkbox_ex(cui_ctx *ui, const char *label, bool *value, const cui_chec
     cui_id id = cui_make_id(ui, label) ^ 0xC0EC0001u;
     bool dis;
     cui_interact r = cui__toggle_row(ui, id, 0, *value, label, o, &dis);
-    if (r.clicked && !dis) { *value = !*value; return true; }
-    return false;
+    bool toggled = r.clicked && !dis;
+    if (toggled) *value = !*value;
+    uint32_t state = o && o->indeterminate ? CUI_STATE_MIXED : *value ? CUI_STATE_CHECKED : 0;
+    cui__say(ui, ui->last_node, CUI_ROLE_CHECKBOX, state | (dis ? CUI_STATE_DISABLED : 0), label, cui__display_len(label), NULL);
+    return toggled;
 }
 
 bool cui_switch_ex(cui_ctx *ui, const char *label, bool *value, const cui_check_opts *o) {
@@ -808,7 +812,12 @@ typedef struct {
     cui_spring y, h;
 } cui__nav_group;
 
-typedef struct { float hover, focus; cui_spring press; } cui__nav_state;
+typedef struct {
+    float hover, focus;
+    cui_spring press;
+    uint64_t sel_frame;    /* the last frame the item was built selected, and where it was then */
+    float sel_dy, sel_h;
+} cui__nav_state;
 
 bool cui_nav_item_ex(cui_ctx *ui, const char *label, const cui_nav_opts *o) {
     cui_nav_opts d;
@@ -840,6 +849,12 @@ bool cui_nav_item_ex(cui_ctx *ui, const char *label, const cui_nav_opts *o) {
         cui_rect me = cui__prev_rect(ui, id), f0 = cui__prev_rect(ui, g->first_id);
         g->target_dy = me.y - f0.y;
         g->target_h = me.h;
+        /* the highlight is drawn with the first item, so it follows a new target in the next frame: ask for one.
+         * The item tells what is new, not the group: two selected items would ask in turns forever */
+        if (!g->init || st->sel_frame + 1 != ui->frame || st->sel_dy != g->target_dy || st->sel_h != g->target_h) ui->animating = true;
+        st->sel_frame = ui->frame;
+        st->sel_dy = g->target_dy;
+        st->sel_h = g->target_h;
         g->has_target = true;
     }
     int i = cui__node_new(ui, id);

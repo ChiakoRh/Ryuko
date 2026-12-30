@@ -285,13 +285,6 @@ void cui_hex_view_goto(cui_ctx *ui, const char *id_str, size_t offset) {
     ui->animating = true;
 }
 
-static int cui__hex_value(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 static cui_hex_result cui__hex_view_ex_body(cui_ctx *ui, const char *id_str, const uint8_t *data, size_t size, cui_hex_selection *sel, const cui_hex_view_opts *o);
 
 /* left to right in any interface: see cui__keep_ltr */

@@ -359,6 +359,7 @@ fn platform_and_renderer_install() {
                 Some(WindowFrame {
                     maximized: false,
                     resizable: true,
+                    ..Default::default()
                 })
             })
             .clipboard(

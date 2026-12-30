@@ -4,6 +4,7 @@ use std::mem;
 use ryuko_sys as sys;
 
 use crate::canvas::Color;
+use crate::feedback::Tone;
 use crate::font::FontRole;
 use crate::input::{Key, KeyCombo, Mods};
 use crate::nav::EndGuard;
@@ -120,6 +121,8 @@ pub struct InputOpts {
     size: ControlSize,
     width: Size,
     height: f32,
+    badge: Option<String>,
+    badge_tone: Tone,
 }
 
 impl InputOpts {
@@ -180,6 +183,18 @@ impl InputOpts {
     /// Textarea height in points; negative fills the space.
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
+        self
+    }
+
+    /// A small badge at the trailing edge of the field.
+    pub fn badge(mut self, badge: impl Into<String>) -> Self {
+        self.badge = Some(badge.into());
+        self
+    }
+
+    /// Color of the badge; `Tone::Neutral` by default.
+    pub fn badge_tone(mut self, tone: Tone) -> Self {
+        self.badge_tone = tone;
         self
     }
 }
@@ -456,6 +471,8 @@ impl<'a> Ui<'a> {
         raw.size = opts.size.raw();
         raw.width = opts.width.raw();
         raw.height = opts.height;
+        raw.badge = self.opt_str(opts.badge.as_deref());
+        raw.badge_tone = opts.badge_tone.raw();
         raw
     }
 

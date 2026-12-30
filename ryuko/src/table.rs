@@ -72,8 +72,12 @@ impl GridColumn {
 /// The sorted column and direction, as `cui_table_sort`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GridSort {
+    /// The sorted column, `-1` for none.
     pub column: i32,
     pub descending: bool,
+    /// A click on a header goes through both directions, then clears the
+    /// sort by setting `column` to `-1`.
+    pub clearable: bool,
 }
 
 /// What the grid remembers between frames.
@@ -435,6 +439,7 @@ impl Ui<'_> {
         let mut sort = sys::cui_table_sort {
             column: state.sort.column,
             descending: state.sort.descending,
+            clearable: state.sort.clearable,
         };
         if columns.iter().any(|column| column.sortable) {
             raw.sort = &mut sort;
@@ -463,6 +468,7 @@ impl Ui<'_> {
         state.sort = GridSort {
             column: sort.column,
             descending: sort.descending,
+            clearable: sort.clearable,
         };
         let copy = |ptr: *const i32, count: i32| -> Vec<i32> {
             if ptr.is_null() || count <= 0 {
@@ -547,6 +553,7 @@ impl Ui<'_> {
         let mut sort = sys::cui_table_sort {
             column: state.sort.column,
             descending: state.sort.descending,
+            clearable: state.sort.clearable,
         };
         if columns.iter().any(|column| column.sortable) {
             raw.sort = &mut sort;
@@ -582,6 +589,7 @@ impl Ui<'_> {
         state.sort = GridSort {
             column: sort.column,
             descending: sort.descending,
+            clearable: sort.clearable,
         };
     }
 

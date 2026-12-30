@@ -288,6 +288,33 @@ impl TextAlign {
     }
 }
 
+/// Cross-axis alignment in a container. Mirrors `cui_align`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Align {
+    /// Columns stretch their children, rows center them.
+    #[default]
+    Default,
+    Start,
+    Center,
+    End,
+    Stretch,
+    /// Rows: text of any size stands on one line; elsewhere the same as start.
+    Baseline,
+}
+
+impl Align {
+    pub(crate) fn raw(self) -> sys::cui_align {
+        match self {
+            Align::Default => sys::cui_align_CUI_ALIGN_DEFAULT,
+            Align::Start => sys::cui_align_CUI_ALIGN_START,
+            Align::Center => sys::cui_align_CUI_ALIGN_CENTER,
+            Align::End => sys::cui_align_CUI_ALIGN_END,
+            Align::Stretch => sys::cui_align_CUI_ALIGN_STRETCH,
+            Align::Baseline => sys::cui_align_CUI_ALIGN_BASELINE,
+        }
+    }
+}
+
 /// One table column. Mirrors `cui_table_column`.
 #[derive(Clone, Debug)]
 pub struct Column {

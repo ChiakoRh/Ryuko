@@ -417,6 +417,18 @@ pub fn focus(focused: bool) -> Self
 ```
 The window gaining or losing focus.
 
+### `InputEvent::scroll_phase`
+```rust
+pub fn scroll_phase(phase: ScrollPhase) -> Self
+```
+The scroll source for the scroll calls that follow.
+
+### `InputEvent::pinch`
+```rust
+pub fn pinch(scale: f32) -> Self
+```
+A trackpad pinch, as a factor to multiply the zoom by.
+
 ### `InputRoute::repeated`
 ```rust
 pub fn repeated(&self) -> bool
@@ -483,6 +495,36 @@ pub fn input_scroll(&mut self, dx: f32, dy: f32)
 ```
 Wheel movement in lines; positive `dy` scrolls up.
 
+### `Context::input_scroll_phase`
+```rust
+pub fn input_scroll_phase(&mut self, phase: ScrollPhase)
+```
+Tells CUI where the scroll calls that follow come from: a wheel, or fingers, momentum or a cancelled gesture on a trackpad.
+
+### `Context::input_pinch`
+```rust
+pub fn input_pinch(&mut self, scale: f32)
+```
+A trackpad pinch: how much the fingers spread since the last call, as a factor (`1.1` zooms in by a tenth, `0.9` out). It goes to the innermost zoomable component under the pointer, or a pinch region.
+
+### `Context::input_selection`
+```rust
+pub fn input_selection(&mut self, start_cp: i32, end_cp: i32)
+```
+Sets the focused text field's selection in code points, `-1` for the caret only, applied at the start of the next frame.
+
+### `Context::input_replace`
+```rust
+pub fn input_replace(&mut self, start_cp: i32, del_cp: i32, text: &str)
+```
+Replaces a code point range of the focused text field with `text`, applied at the start of the next frame.
+
+### `Context::input_replace_sel`
+```rust
+pub fn input_replace_sel( &mut self, start_cp: i32, del_cp: i32, text: &str, base_cp: i32, extent_cp: i32, )
+```
+Like `input_replace`, and sets the resulting caret (`base_cp`, `extent_cp`; `-1` keeps the caret after the insert) in the same frame.
+
 ### `Context::input_focus`
 ```rust
 pub fn input_focus(&mut self, focused: bool)
@@ -518,6 +560,30 @@ Seconds since the context started.
 pub fn next_wakeup(&self) -> f32
 ```
 Seconds until the next timer wants a frame.
+
+### `Context::semantics_enable`
+```rust
+pub fn semantics_enable(&mut self, enabled: bool)
+```
+Turns semantics collection on or off, off by default. The first result comes from the next frame that begins.
+
+### `Context::semantics_count`
+```rust
+pub fn semantics_count(&self) -> i32
+```
+How many components the last finished frame reported.
+
+### `Context::semantics_at`
+```rust
+pub fn semantics_at(&self, index: i32) -> Option<crate::SemanticNode>
+```
+The component at `index` in the last finished frame, or `None` past the end.
+
+### `Context::semantics`
+```rust
+pub fn semantics(&self) -> Vec<crate::SemanticNode>
+```
+Every component the last finished frame reported.
 
 ### `Context::draw_counts`
 ```rust
@@ -751,6 +817,12 @@ pub fn today(mut self, today: Date) -> Self
 ```
 Overrides the system date, for another time zone or a test.
 
+### `MonthCalendarOpts::movable`
+```rust
+pub fn movable(mut self, movable: bool) -> Self
+```
+Events can be dragged to another day; `MonthCalendarResult::moved` reports the drop so the caller can shift the event.
+
 ### `Ui::month_calendar`
 ```rust
 pub fn month_calendar( &mut self, id: &str, month: &mut Date, events: &[MonthEvent], selected: Option<&mut Date>, opts: MonthCalendarOpts, ) -> MonthCalendarResult
@@ -800,6 +872,18 @@ Requires `focusable`: the host routes keys instead of button activation.
 pub fn rect(&self) -> Rect
 ```
 Where the canvas was laid out in the previous frame.
+
+### `Canvas::pinch_region`
+```rust
+pub fn pinch_region(&mut self, id: &str, rect: Rect)
+```
+Claims a trackpad pinch over `rect` for `id`; call it from the paint callback. It may share the id of a wheel region.
+
+### `Canvas::pinch_take`
+```rust
+pub fn pinch_take(&mut self, id: &str) -> Option<f32>
+```
+The pinch factor aimed at `id` this frame, to multiply the zoom by, or `None`. Consumes it.
 
 ### `Canvas::icon`
 ```rust
@@ -1693,6 +1777,78 @@ pub fn marks(mut self, marks: &[TextMark]) -> Self
 ```
 Byte ranges to highlight, sorted by `start`.
 
+### `RichEditorOpts::height`
+```rust
+pub fn height(mut self, height: f32) -> Self
+```
+`0.0` is 360; a negative value fills the space.
+
+### `RichEditorOpts::size`
+```rust
+pub fn size(mut self, size: f32) -> Self
+```
+Base body font size in points; `0.0` is 14.
+
+### `RichEditorOpts::read_only`
+```rust
+pub fn read_only(mut self, read_only: bool) -> Self
+```
+Selection, copy and source stay; edits are refused.
+
+### `RichEditorOpts::no_toolbar`
+```rust
+pub fn no_toolbar(mut self, no_toolbar: bool) -> Self
+```
+Hide the built-in formatting toolbar.
+
+### `RichEditorOpts::show_source`
+```rust
+pub fn show_source(mut self, show_source: bool) -> Self
+```
+Start in HTML source mode.
+
+### `RichEditorOpts::no_source_toggle`
+```rust
+pub fn no_source_toggle(mut self, no_source_toggle: bool) -> Self
+```
+Hide the WYSIWYG / HTML source toggle.
+
+### `RichEditorOpts::placeholder`
+```rust
+pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self
+```
+Shown while the document is empty.
+
+### `RichEditorOpts::font_regular`
+```rust
+pub fn font_regular(mut self, font: FontRole) -> Self
+```
+Font role for regular text; unset is the body role.
+
+### `RichEditorOpts::font_bold`
+```rust
+pub fn font_bold(mut self, font: FontRole) -> Self
+```
+Font role for bold text; unset is the medium role.
+
+### `RichEditorOpts::font_italic`
+```rust
+pub fn font_italic(mut self, font: FontRole) -> Self
+```
+Font role for italic text; unset synthesizes a slant.
+
+### `RichEditorOpts::font_bold_italic`
+```rust
+pub fn font_bold_italic(mut self, font: FontRole) -> Self
+```
+Font role for bold italic; unset synthesizes a slant from bold.
+
+### `RichEditorOpts::font_mono`
+```rust
+pub fn font_mono(mut self, font: FontRole) -> Self
+```
+Font role for inline code and code blocks; unset is the mono role.
+
 ### `JsonOpts::expand_depth`
 ```rust
 pub fn expand_depth(mut self, expand_depth: i32) -> Self
@@ -1734,6 +1890,12 @@ The node a click selected in `json_view`, if any. Call it in the same id scope a
 pub fn code_editor( &mut self, id: &str, buffer: &mut crate::forms::TextBuffer, opts: CodeEditorOpts, ) -> CodeEditorResult
 ```
 Editable, syntax-highlighted code. The buffer is edited in place; check `changed` before acting on it.
+
+### `Ui::rich_editor`
+```rust
+pub fn rich_editor( &mut self, id: &str, buffer: &mut crate::forms::TextBuffer, opts: RichEditorOpts, ) -> RichEditorResult
+```
+A WYSIWYG rich-text editor backed by an HTML buffer. CUI parses external changes and writes clean semantic HTML back in place; check `changed` before saving.
 
 ### `Ui::code_editor_goto`
 ```rust
@@ -2811,6 +2973,18 @@ pub fn height(mut self, height: f32) -> Self
 ```
 Textarea height in points; negative fills the space.
 
+### `InputOpts::badge`
+```rust
+pub fn badge(mut self, badge: impl Into<String>) -> Self
+```
+A small badge at the trailing edge of the field.
+
+### `InputOpts::badge_tone`
+```rust
+pub fn badge_tone(mut self, tone: Tone) -> Self
+```
+Color of the badge; `Tone::Neutral` by default.
+
 ### `TextBuffer::with_capacity`
 ```rust
 pub fn with_capacity(text: &str, cap: usize) -> Self
@@ -3228,6 +3402,12 @@ Report the window's state; returning `None` keeps the system title bar. With `So
 pub fn window_button<F: Fn(WindowButton) + 'static>(mut self, f: F) -> Self
 ```
 Carries out a click on one of `title_bar`'s window buttons.
+
+### `Platform::edit_document`
+```rust
+pub fn edit_document<F: Fn(Option<EditDocument>) + 'static>(mut self, f: F) -> Self
+```
+Reports the focused text field's document once per frame, for a platform that drives the IME. `None` means no field published one this frame: none is focused, or focus was lost. A non-password field gives its text; a password field gives bullets of the same length.
 
 ## `ryuko::http`
 
@@ -5187,6 +5367,42 @@ pub fn wheel_take(&mut self, id: Id) -> Option<(f32, f32)>
 ```
 The wheel movement aimed at `id` this frame, in lines, or `None`.
 
+### `Ui::pinch_region`
+```rust
+pub fn pinch_region(&mut self, id: Id, rect: Rect)
+```
+Claims a trackpad pinch over `rect` for `id`; call it from a canvas paint callback. It may share the id of a `wheel_region`.
+
+### `Ui::pinch_take`
+```rust
+pub fn pinch_take(&mut self, id: Id) -> Option<f32>
+```
+The pinch factor aimed at `id` this frame, to multiply the zoom by, or `None`. Consumes it.
+
+### `Ui::semantics_enable`
+```rust
+pub fn semantics_enable(&mut self, enabled: bool)
+```
+Turns semantics collection on or off, off by default. The first result comes from the next frame that begins.
+
+### `Ui::semantics_count`
+```rust
+pub fn semantics_count(&self) -> i32
+```
+How many components the last finished frame reported.
+
+### `Ui::semantics_at`
+```rust
+pub fn semantics_at(&self, index: i32) -> Option<SemanticNode>
+```
+The component at `index` in the last finished frame, or `None` past the end.
+
+### `Ui::semantics`
+```rust
+pub fn semantics(&self) -> Vec<SemanticNode>
+```
+Every component the last finished frame reported.
+
 ### `Ui::clipboard`
 ```rust
 pub fn clipboard(&self) -> String
@@ -5673,6 +5889,12 @@ pub fn font_scale(&self) -> f32
 ```
 The user's text scale, default `1`.
 
+### `Theme::spacing`
+```rust
+pub fn spacing(&self) -> f32
+```
+Button and inspector gaps and padding, default `1`; `0` also means `1`.
+
 ## `ryuko::timeline`
 
 ### `TimelineEditorOpts::range`
@@ -5730,6 +5952,12 @@ Paints the box; zero alpha leaves it transparent.
 pub fn border(mut self, width: f32, color: Color) -> Self
 ```
 A one-pixel border in `color` when `width` is above zero.
+
+### `BoxOpts::align`
+```rust
+pub fn align(mut self, align: Align) -> Self
+```
+Cross-axis alignment of the children.
 
 ### `ButtonOpts::icon`
 ```rust

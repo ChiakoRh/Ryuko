@@ -144,10 +144,32 @@ impl WindowButton {
 }
 
 /// The state of a window that draws its own title bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowFrame {
     pub maximized: bool,
     pub resizable: bool,
+    /// The system draws its own window buttons over the content, as on macOS:
+    /// `title_bar` draws none and leaves their place free.
+    pub system_buttons: bool,
+    /// Where those buttons are, in window points; empty while hidden.
+    pub system_buttons_rect: Rect,
+}
+
+/// The focused text field's document, for an IME-driven platform. Mirrors
+/// what CUI passes to `set_edit_doc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditDocument {
+    /// The field's text, or a same-length placeholder for a password field.
+    pub text: String,
+    /// Selection start, in code points.
+    pub sel_start: i32,
+    /// Selection end, in code points.
+    pub sel_end: i32,
+    /// A password field: `text` is bullets, never the typed characters.
+    pub password: bool,
+    /// Opaque identity of the focused field, `0` when none; compare it frame
+    /// to frame to see when the field changed.
+    pub edit: usize,
 }
 
 /// Host callbacks, named so the `Platform` fields stay readable.
@@ -157,6 +179,7 @@ type CursorSet = Box<dyn Fn(Cursor)>;
 type TextInputRectSet = Box<dyn Fn(Rect)>;
 type WindowFrameGet = Box<dyn Fn() -> Option<WindowFrame>>;
 type WindowButtonSet = Box<dyn Fn(WindowButton)>;
+type EditDocumentSet = Box<dyn Fn(Option<EditDocument>)>;
 
 /// The services a window gives CUI: clipboard, cursor, IME placement and the
 /// custom title bar. Every part is optional; CUI skips what is missing.
@@ -168,6 +191,7 @@ pub struct Platform {
     set_text_input_rect: Option<TextInputRectSet>,
     window_frame: Option<WindowFrameGet>,
     window_button: Option<WindowButtonSet>,
+    set_edit_doc: Option<EditDocumentSet>,
     // `get_clipboard` hands CUI a pointer that must stay valid until the next
     // call, so the last answer is kept here.
     clipboard: CString,
@@ -214,6 +238,15 @@ impl Platform {
         self
     }
 
+    /// Reports the focused text field's document once per frame, for a
+    /// platform that drives the IME. `None` means no field published one this
+    /// frame: none is focused, or focus was lost. A non-password field gives
+    /// its text; a password field gives bullets of the same length.
+    pub fn edit_document<F: Fn(Option<EditDocument>) + 'static>(mut self, f: F) -> Self {
+        self.set_edit_doc = Some(Box::new(f));
+        self
+    }
+
     pub(crate) fn iface(&mut self) -> sys::cui_platform_iface {
         let mut raw: sys::cui_platform_iface = unsafe { mem::zeroed() };
         raw.user = (self as *mut Platform).cast();
@@ -226,6 +259,7 @@ impl Platform {
             .map(|_| set_text_input_rect as _);
         raw.window_frame = self.window_frame.as_ref().map(|_| window_frame as _);
         raw.window_button = self.window_button.as_ref().map(|_| window_button as _);
+        raw.set_edit_doc = self.set_edit_doc.as_ref().map(|_| set_edit_doc as _);
         raw
     }
 }
@@ -284,6 +318,8 @@ unsafe extern "C" fn window_frame(user: *mut c_void, frame: *mut sys::cui_window
         unsafe {
             (*frame).maximized = state.maximized;
             (*frame).resizable = state.resizable;
+            (*frame).system_buttons = state.system_buttons;
+            (*frame).system_buttons_rect = state.system_buttons_rect.into();
         }
     }
     true
@@ -294,6 +330,36 @@ unsafe extern "C" fn window_button(user: *mut c_void, button: sys::cui_window_bu
     if let Some(f) = platform.window_button.as_ref() {
         f(WindowButton::from_raw(button));
     }
+}
+
+unsafe extern "C" fn set_edit_doc(
+    user: *mut c_void,
+    utf8: *const c_char,
+    sel_start_cp: i32,
+    sel_end_cp: i32,
+    password: bool,
+    edit: *const c_void,
+) {
+    let platform = unsafe { platform(user) };
+    let Some(f) = platform.set_edit_doc.as_ref() else {
+        return;
+    };
+    let doc = if utf8.is_null() {
+        None
+    } else {
+        // SAFETY: CUI passes a NUL-terminated document valid for this call.
+        let text = unsafe { CStr::from_ptr(utf8) }
+            .to_string_lossy()
+            .into_owned();
+        Some(EditDocument {
+            text,
+            sel_start: sel_start_cp,
+            sel_end: sel_end_cp,
+            password,
+            edit: edit as usize,
+        })
+    };
+    f(doc);
 }
 
 /// A bookkept input hook for `Context::set_input_hook`.

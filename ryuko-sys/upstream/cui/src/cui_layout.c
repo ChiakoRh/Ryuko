@@ -243,6 +243,8 @@ static int cui__eff_align(cui_node *parent, cui_node *child) {
            : (parent->dir == CUI_ROW ? CUI_ALIGN_CENTER : (parent->dir == CUI_STACK ? CUI_ALIGN_START : CUI_ALIGN_STRETCH));
     if (child->self_align == CUI__ALIGN_NOSTRETCH) return pa == CUI_ALIGN_STRETCH ? CUI_ALIGN_START : pa;
     if (child->self_align) return child->self_align;
+    /* what fills the height of a row has no place on its baseline */
+    if (pa == CUI_ALIGN_BASELINE && (child->h.kind == CUI_SIZE_GROW || child->h.kind == CUI_SIZE_PERCENT)) return CUI_ALIGN_START;
     return pa;
 }
 
@@ -264,6 +266,15 @@ static int cui__line_count(cui_ctx *ui, int c) {
     int k = 0;
     for (int i = c; i >= 0 && (i == c || !(ui->nodes[i].flags & CUI_NF_LINE_START)); i = ui->nodes[i].next) k++;
     return k;
+}
+
+/* Gaps between the children of a column: one less than there are children, or
+ * a part of one for a child that is folding away. */
+static float cui__column_gaps(cui_ctx *ui, cui_node *n) {
+    float k = -1;
+    for (int c = n->first; c >= 0; c = ui->nodes[c].next) k += 1 - ui->nodes[c].folded;
+    /* never quite none, so that "between" keeps them apart until they are gone */
+    return CUI_MAX(k, n->first != n->last ? 0.001f : 0.0f);
 }
 
 /* Pass 1: content widths, bottom up. */
@@ -329,10 +340,10 @@ static void cui__measure_w(cui_ctx *ui, int i) {
                 pref = mx * (float)cols + cg; minc = mx_min * (float)cols + cg;
             }
         } else { pref = mx; minc = mx_min; }
-        float padw = n->pad[1] + n->pad[3];
-        pref += padw; minc += padw;
-        if (n->flags & CUI_NF_SCROLL_X) minc = padw;
     }
+    float padw = n->pad[1] + n->pad[3];
+    pref += padw; minc += padw;
+    if (n->flags & CUI_NF_SCROLL_X) minc = padw;
     if (n->pref_hint > 0 && n->w.kind == CUI_SIZE_FIT) { pref = n->pref_hint; minc = CUI_MIN(minc, pref); }
     if (n->flags & CUI_NF_KEEP_W) minc = pref;
     if (n->flags & CUI_NF_ADAPTIVE) minc = CUI_MIN(minc, n->min_w);
@@ -343,10 +354,135 @@ static void cui__measure_w(cui_ctx *ui, int i) {
     n->minc_w = cui__clamp_size(CUI_MIN(minc, n->pref_w), n->min_w, n->max_w);
 }
 
+/* ---- baselines ---- */
+
+static float cui__baseline(cui_ctx *ui, int i);
+static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h);
+static void cui__resolve_h(cui_ctx *ui, int i);
+
+float cui__text_baseline(cui_ctx *ui, cui_font font, float size, float line_h) {
+    return (line_h - cui__font_line_height(ui, font, size)) * 0.5f + cui__font_ascent(ui, font, size);
+}
+
+void cui__line_node(cui_ctx *ui, int node, cui_font font, float size, float line_h) {
+    ui->nodes[node].baseline = cui__text_baseline(ui, font, size, line_h);
+}
+
+/* What shows of a folding node, never quite 0: its open height is found by dividing by it. */
+static float cui__unfolded(const cui_node *n) { return CUI_MAX(1 - n->folded, 0.0001f); }
+
+/* The height that a node has for its children: that of the open box while it folds. */
+static float cui__inner_h(const cui_node *n) { return (n->folded > 0 ? n->rect.h / cui__unfolded(n) : n->rect.h) - n->pad[0] - n->pad[2]; }
+
+/* The height a node asks for. */
+static float cui__asked_height(const cui_node *n) {
+    return cui__clamp_size(n->h.kind == CUI_SIZE_FIXED ? n->h.value : n->pref_h, n->min_h, n->max_h);
+}
+
+/* How far the baseline of a node is below its top: that of its first text, or of the
+ * child that leads. -1 without any text. The heights in the node are resolved. */
+static float cui__find_baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (n->baseline > 0) return n->baseline;
+    if (n->flags & CUI_NF_TEXT) return n->font == CUI_FONT_ICONS ? -1 : n->pad[0] + cui__text_baseline(ui, n->font, n->font_size, cui__text_line_px(n));
+    /* only the first line of a wrapped row and the first row of a grid count */
+    int count = n->dir == CUI_GRID ? CUI_MIN(cui__grid_cols(n), n->child_count)
+              : cui__multiline(ui, n) ? cui__line_count(ui, n->first) : n->child_count;
+    int from = -1, at = 0;
+    float base = -1;
+    for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        bool leads = ui->nodes[c].leads;
+        if (from >= 0 && !leads) continue;
+        float b = cui__baseline(ui, c);
+        if (b < 0) continue;
+        from = c; at = k; base = b;
+        if (leads) break;
+    }
+    if (from < 0) return -1;
+    /* where that child is placed, as in cui__place */
+    float inner = cui__inner_h(n);
+    float h = ui->nodes[from].rect.h, top = 0;
+    if (n->dir == CUI_COLUMN) {
+        float total = n->gap * (float)(count - 1);
+        for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += ui->nodes[c].rect.h;
+        for (int c = n->first; c != from; c = ui->nodes[c].next) top += ui->nodes[c].rect.h + n->gap;
+        float free_space = CUI_MAX(0.0f, inner - total);
+        switch (n->justify) {
+        case CUI_JUSTIFY_CENTER: top += free_space * 0.5f; break;
+        case CUI_JUSTIFY_END: top += free_space; break;
+        case CUI_JUSTIFY_BETWEEN: if (count > 1) top += free_space * (float)at / (float)(count - 1); break;
+        case CUI_JUSTIFY_AROUND: top += free_space * ((float)at + 0.5f) / (float)count; break;
+        default: break;
+        }
+    } else if (n->dir == CUI_ROW) {
+        float line_h = inner;
+        if (cui__multiline(ui, n)) {
+            line_h = 0;
+            for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) line_h = CUI_MAX(line_h, ui->nodes[c].rect.h);
+        }
+        float line = cui__line_baseline(ui, n, n->first, count, true, &line_h);
+        int al = cui__eff_align(n, &ui->nodes[from]);
+        if (al == CUI_ALIGN_BASELINE) top = line - base;
+        else if (al == CUI_ALIGN_CENTER) top = (line_h - h) * 0.5f;
+        else if (al == CUI_ALIGN_END) top = line_h - h;
+    } else if (n->dir == CUI_STACK) {
+        if (n->justify == CUI_JUSTIFY_CENTER) top = (inner - h) * 0.5f;
+        else if (n->justify == CUI_JUSTIFY_END) top = inner - h;
+    }
+    return n->pad[0] + top + base;
+}
+
+/* cui__find_baseline, but once per node: rows in rows ask for the same one again and again. */
+static float cui__baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[0]) { n->base_y[0] = cui__find_baseline(ui, i); n->base_known[0] = true; }
+    return n->base_y[0];
+}
+
+/* The baseline a node will have at the height it asks for, while the heights are being measured:
+ * a spacer in it takes its share first. */
+static float cui__measured_baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[1]) {
+        n->rect.h = cui__asked_height(n);
+        cui__resolve_h(ui, i);
+        n->base_y[1] = cui__baseline(ui, i); n->base_known[1] = true;
+    }
+    return n->base_y[1];
+}
+
+/* The baseline that `count` children of a row share, from the top of their line, or -1 if
+ * none of them is aligned to it. Makes the line tall enough for what is above and below it. */
+static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h) {
+    float above = -1, below = 0;
+    for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        cui_node *ch = &ui->nodes[c];
+        if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
+        float h = final ? ch->rect.h : cui__asked_height(ch), b = final ? cui__baseline(ui, c) : cui__measured_baseline(ui, c);
+        if (b < 0) b = h;   /* no text: its bottom edge stands on the line */
+        above = CUI_MAX(above, b);
+        below = CUI_MAX(below, h - b);
+    }
+    if (above >= 0) *line_h = CUI_MAX(*line_h, above + below);
+    return above;
+}
+
+/* Moves the children of a line that starts at `top` down to their shared baseline. */
+static void cui__place_on_baseline(cui_ctx *ui, cui_node *n, int first, int count, float top) {
+    float line_h = 0, line = cui__line_baseline(ui, n, first, count, true, &line_h);
+    if (line < 0) return;
+    for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        cui_node *ch = &ui->nodes[c];
+        if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
+        float b = cui__baseline(ui, c);
+        ch->rect.y = top + line - (b < 0 ? ch->rect.h : b);
+    }
+}
+
 /* Distributes `inner` along a main axis (flex grow / shrink). */
 static void cui__distribute(cui_ctx *ui, cui_node *n, int first, int count, float inner, bool horizontal, bool can_shrink) {
     if (count <= 0) return;
-    float gaps = count > 1 ? n->gap * (float)(count - 1) : 0;
+    float gaps = !horizontal ? n->gap * cui__column_gaps(ui, n) : count > 1 ? n->gap * (float)(count - 1) : 0;
     float avail = inner - gaps;
     float used = 0, grow_total = 0;
 #define CUI__SZ(ch) (horizontal ? (ch)->w : (ch)->h)
@@ -509,6 +645,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     n = &ui->nodes[i];
+    n->base_known[1] = false;
     float pref = 0, minc = 0;
     if (n->flags & CUI_NF_TEXT) {
         int lines;
@@ -516,10 +653,11 @@ static void cui__measure_h(cui_ctx *ui, int i) {
         ui->text_direction = n->rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR;
 #endif
         if (n->flags & CUI_NF_WRAP) {
-            lines = cui__text_wrap(ui, n->font, n->font_size, n->text, n->text_len, n->rect.w + 0.5f, NULL, 0);
+            float wrap_w = n->rect.w - n->pad[1] - n->pad[3] + 0.5f;
+            lines = cui__text_wrap(ui, n->font, n->font_size, n->text, n->text_len, wrap_w, NULL, 0);
             if (lines < 1) lines = 1;
             n->lines = cui__frame_alloc(ui, sizeof(cui_text_layout_line) * (size_t)lines);
-            cui__text_wrap(ui, n->font, n->font_size, n->text, n->text_len, n->rect.w + 0.5f, n->lines, lines);
+            cui__text_wrap(ui, n->font, n->font_size, n->text, n->text_len, wrap_w, n->lines, lines);
         } else {
             lines = 1;
             for (int k = 0; k < n->text_len; k++) if (n->text[k] == '\n') lines++;
@@ -530,7 +668,6 @@ static void cui__measure_h(cui_ctx *ui, int i) {
         n->text_lines = lines;
         pref = minc = cui__text_line_px(n) * (float)lines;
     } else {
-        int count = 0;
         float sum = 0, sum_min = 0, mx = 0, mx_min = 0;
         if (n->dir == CUI_GRID || cui__multiline(ui, n)) {
             bool grid = n->dir == CUI_GRID;
@@ -538,12 +675,16 @@ static void cui__measure_h(cui_ctx *ui, int i) {
             int k = 0;
             float row_max = 0;
             int rows = 0;
+            int line = n->first;
             for (int c = n->first; c >= 0; c = ui->nodes[c].next, k++) {
                 cui_node *ch = &ui->nodes[c];
                 float ph = ch->h.kind == CUI_SIZE_FIXED ? ch->h.value : ch->pref_h;
                 if (ph > row_max) row_max = ph;
                 bool end = grid ? (k % cols == cols - 1) : (ch->next >= 0 && (ui->nodes[ch->next].flags & CUI_NF_LINE_START));
-                if (end || ch->next < 0) { sum += row_max; row_max = 0; rows++; }
+                if (end || ch->next < 0) {
+                    if (!grid) { cui__line_baseline(ui, n, line, cui__line_count(ui, line), false, &row_max); line = ch->next; }
+                    sum += row_max; row_max = 0; rows++;
+                }
             }
             pref = sum + (rows > 1 ? n->gap * (float)(rows - 1) : 0);
             minc = pref;
@@ -560,16 +701,21 @@ static void cui__measure_h(cui_ctx *ui, int i) {
                 sum += cp; sum_min += cm;
                 if (cp > mx) mx = cp;
                 if (cm > mx_min) mx_min = cm;
-                count++;
             }
-            float gaps = count > 1 ? n->gap * (float)(count - 1) : 0;
+            float gaps = n->gap * cui__column_gaps(ui, n);
             if (n->dir == CUI_COLUMN) { pref = sum + gaps; minc = sum_min + gaps; }
             else { pref = mx; minc = mx_min; }
         }
-        float padh = n->pad[0] + n->pad[2];
-        pref += padh; minc += padh;
-        if (n->flags & CUI_NF_SCROLL_Y) minc = padh;
+        if (n->dir == CUI_ROW && !cui__multiline(ui, n)) {
+            float line_h = pref;
+            cui__line_baseline(ui, n, n->first, n->child_count, false, &line_h);
+            minc += line_h - pref; pref = line_h;
+        }
     }
+    float padh = n->pad[0] + n->pad[2];
+    pref += padh; minc += padh;
+    if (n->flags & CUI_NF_SCROLL_Y) minc = padh;
+    if (n->folded > 0) { pref *= cui__unfolded(n); minc *= cui__unfolded(n); }
     if (n->h.kind == CUI_SIZE_FIXED) pref = minc = n->h.value;
     n->pref_h = cui__clamp_size(pref, n->min_h, n->max_h);
     n->minc_h = cui__clamp_size(CUI_MIN(minc, n->pref_h), n->min_h, n->max_h);
@@ -578,7 +724,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
 /* Pass 4: final heights, top down. */
 static void cui__resolve_h(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
-    float inner = n->rect.h - n->pad[0] - n->pad[2];
+    float inner = cui__inner_h(n);
     if (inner < 0) inner = 0;
     bool sy = (n->flags & CUI_NF_SCROLL_Y) != 0;
     if (n->dir == CUI_COLUMN) {
@@ -622,6 +768,7 @@ static void cui__resolve_h(cui_ctx *ui, int i) {
                 cui_node *ch = &ui->nodes[child];
                 line_h = CUI_MAX(line_h, ch->h.kind == CUI_SIZE_FIXED ? ch->h.value : ch->pref_h);
             }
+            cui__line_baseline(ui, n, c, count, false, &line_h);
             for (k = 0; k < count; c = ui->nodes[c].next, k++) {
                 cui_node *ch = &ui->nodes[c];
                 float v;
@@ -649,6 +796,7 @@ static void cui__resolve_h(cui_ctx *ui, int i) {
             ch->rect.h = cui__clamp_size(v, ch->min_h, ch->max_h);
         }
     }
+    n->base_known[0] = false;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__resolve_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
         ui->nodes[c].rect.h = ui->nodes[c].h.kind == CUI_SIZE_FIXED ? ui->nodes[c].h.value : ui->nodes[c].pref_h;
@@ -661,9 +809,7 @@ static void cui__record_rect(cui_ctx *ui, cui_node *n) {
     cui_state_entry *e = cui__state_entry(ui, n->id);
     e->rect = n->rect;
     e->has_rect = true;
-#ifdef CUI_TEXT_SHAPING
     e->rtl = n->rtl;
-#endif
 }
 
 
@@ -700,6 +846,8 @@ static void cui__resolve_direction(cui_ctx *ui, int i, bool inherited) {
     if (d == CUI_DIRECTION_AUTO) d = cui__first_strong(ui, i);
 #endif
     n->rtl = d == CUI_DIRECTION_RTL || (!d && inherited);
+    n->pad[n->rtl ? 1 : 3] += n->room_left;   /* cui__place mirrors the padding too */
+    n->room_left = 0;
     /* Cell content alignment needs the resolved direction, including AUTO. */
     if (!(n->flags & CUI_NF_TEXT) && n->text_align != CUI_TEXT_START) {
         if (n->text_align == CUI_TEXT_CENTER) n->justify = CUI_JUSTIFY_CENTER;
@@ -732,6 +880,8 @@ static void cui__place(cui_ctx *ui, int i) {
                     total += ui->nodes[child].rect.w;
                     line_h = CUI_MAX(line_h, ui->nodes[child].rect.h);
                 }
+                int line = c;
+                cui__line_baseline(ui, n, line, lc, true, &line_h);
                 float gap = n->gap, pos = 0;
                 total += lc > 1 ? gap * (float)(lc - 1) : 0;
                 float free_space = iw - total;
@@ -753,22 +903,23 @@ static void cui__place(cui_ctx *ui, int i) {
                     ch->rect.x = ox + pos; ch->rect.y = oy + y + cpos;
                     pos += ch->rect.w + gap;
                 }
+                cui__place_on_baseline(ui, n, line, lc, oy + y);
                 y += line_h + n->gap;
             }
         } else if (n->dir == CUI_ROW || n->dir == CUI_COLUMN) {
             bool row = n->dir == CUI_ROW;
             float total = 0;
             for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += row ? ui->nodes[c].rect.w : ui->nodes[c].rect.h;
-            float gap = n->gap;
-            total += count > 1 ? gap * (float)(count - 1) : 0;
+            float gap = n->gap, gaps = row ? (float)(count - 1) : cui__column_gaps(ui, n);
+            total += gap * gaps;
             float free_space = (row ? iw : ih) - total;
             float pos = 0;
             if (free_space > 0) {
                 switch (n->justify) {
                 case CUI_JUSTIFY_CENTER: pos = free_space * 0.5f; break;
                 case CUI_JUSTIFY_END: pos = free_space; break;
-                case CUI_JUSTIFY_BETWEEN: if (count > 1) gap += free_space / (float)(count - 1); break;
-                case CUI_JUSTIFY_AROUND: pos = free_space / (float)count * 0.5f; gap += free_space / (float)count; break;
+                case CUI_JUSTIFY_BETWEEN: if (gaps > 0) gap += free_space / gaps; break;
+                case CUI_JUSTIFY_AROUND: pos = free_space / (gaps + 1) * 0.5f; gap += free_space / (gaps + 1); break;
                 default: break;
                 }
             }
@@ -781,7 +932,11 @@ static void cui__place(cui_ctx *ui, int i) {
                 if (al == CUI_ALIGN_CENTER) cpos = (cross_avail - csize) * 0.5f;
                 else if (al == CUI_ALIGN_END) cpos = cross_avail - csize;
                 if (row) { ch->rect.x = ox + pos; ch->rect.y = oy + cpos; pos += ch->rect.w + gap; }
-                else { ch->rect.x = ox + cpos; ch->rect.y = oy + pos; pos += ch->rect.h + gap; }
+                else {
+                    ch->rect.x = ox + cpos; ch->rect.y = oy + pos;
+                    float k = CUI_MIN(1 - ch->folded, gaps);   /* the last child gives up the gap above it */
+                    pos += ch->rect.h + gap * k; gaps -= k;
+                }
             }
         } else if (n->dir == CUI_STACK) {
             for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
@@ -808,6 +963,7 @@ static void cui__place(cui_ctx *ui, int i) {
                 if (ch->rect.h > row_h) row_h = ch->rect.h;
             }
         }
+        if (n->dir == CUI_ROW && !cui__multiline(ui, n)) cui__place_on_baseline(ui, n, n->first, count, oy);
         for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
             cui_node *ch = &ui->nodes[c];
             float r = ch->rect.x + ch->rect.w - ox, b = ch->rect.y + ch->rect.h - oy;
@@ -825,7 +981,7 @@ static void cui__place(cui_ctx *ui, int i) {
         ss->content_h = n->content_h;
         ss->view_w = n->rect.w;
         ss->view_h = n->rect.h;
-        ss->laid_y = ss->y;
+        ss->laid_y = n->scroll_y;
     }
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__place(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
@@ -848,7 +1004,7 @@ static cui_rect cui__anchor_rect(cui_ctx *ui, cui_id anchor) {
 
 static void cui__layout_float(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
-    float vw = ui->vw, vh = ui->vh, margin = 8;
+    float vw = ui->vw, vh = ui->vh, margin = CUI__FLOAT_MARGIN;
     cui__measure_w(ui, i);
     n = &ui->nodes[i];
     if (n->placement == CUI__PLACE_FULL) n->rect.w = vw;
@@ -974,20 +1130,22 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
     float fh = cui__font_line_height(ui, n->font, n->font_size);
     float top_pad = (lh - fh) * 0.5f;
     bool tab = (n->flags & CUI_NF_TABULAR) != 0;
+    /* sides mirror as they do for a container: pad[3] is the start */
+    cui_rect r = { n->rect.x + n->pad[n->rtl ? 1 : 3], n->rect.y + n->pad[0], n->rect.w - n->pad[1] - n->pad[3], n->rect.h - n->pad[0] - n->pad[2] };
     int align = n->text_align;
     if (align == CUI_TEXT_START) align = n->rtl ? CUI_TEXT_RIGHT : CUI_TEXT_LEFT;
     else if (align == CUI_TEXT_END) align = n->rtl ? CUI_TEXT_LEFT : CUI_TEXT_RIGHT;
     if (n->flags & CUI_NF_WRAP && n->lines) {
         for (int k = 0; k < n->text_lines; k++) {
             cui_text_layout_line *L = &n->lines[k];
-            float x = n->rect.x;
+            float x = r.x;
             /* line widths come from wrapping, which measures proportional figures */
             float lw = n->rtl || (tab && align != CUI_TEXT_LEFT) ? cui__text_width(ui, n->font, n->font_size, n->text + L->start, L->end - L->start, tab) : L->width;
-            if (align == CUI_TEXT_CENTER) x += (n->rect.w - lw) * 0.5f;
-            else if (align == CUI_TEXT_RIGHT) x += n->rect.w - lw;
+            if (align == CUI_TEXT_CENTER) x += (r.w - lw) * 0.5f;
+            else if (align == CUI_TEXT_RIGHT) x += r.w - lw;
             ui->text_fx_base = L->start;
-            ui->text_fx_line_y = n->rect.y + lh * (float)k;
-            cui__draw_text_line(ui, n->font, n->font_size, x, n->rect.y + top_pad + lh * (float)k, n->text_color,
+            ui->text_fx_line_y = r.y + lh * (float)k;
+            cui__draw_text_line(ui, n->font, n->font_size, x, r.y + top_pad + lh * (float)k, n->text_color,
                                 n->text + L->start, L->end - L->start, tab);
         }
         return;
@@ -998,14 +1156,14 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
         if (p == n->text_len || n->text[p] == '\n') {
             int len = p - start;
             float w = cui__text_width(ui, n->font, n->font_size, n->text + start, len, tab);
-            float x = n->rect.x;
-            if (w < n->rect.w) {
-                if (align == CUI_TEXT_CENTER) x += (n->rect.w - w) * 0.5f;
-                else if (align == CUI_TEXT_RIGHT) x += n->rect.w - w;
+            float x = r.x;
+            if (w < r.w) {
+                if (align == CUI_TEXT_CENTER) x += (r.w - w) * 0.5f;
+                else if (align == CUI_TEXT_RIGHT) x += r.w - w;
             }
             ui->text_fx_base = start;
-            ui->text_fx_line_y = n->rect.y + lh * (float)k;
-            cui__draw_text_ellipsis(ui, n->font, n->font_size, x, n->rect.y + top_pad + lh * (float)k, n->rect.w,
+            ui->text_fx_line_y = r.y + lh * (float)k;
+            cui__draw_text_ellipsis(ui, n->font, n->font_size, x, r.y + top_pad + lh * (float)k, r.w,
                                     n->text_color, n->text + start, len, tab);
             start = p + 1;
             k++;
@@ -1013,7 +1171,100 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
     }
 }
 
-static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
+/** A box that clips and has rounded corners, and the next one around it. */
+typedef struct cui__frame { cui_rect rect; cui_corners radius; const struct cui__frame *up; } cui__frame;
+
+/** Fill r, a box without rounding of its own, but nothing outside the rounded corners of the frames that clip it. */
+static void cui__fill_in_frame(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
+    cui_rect in = r;
+    float own[4] = { 0 }, most = 0;
+    const cui__frame *cut = NULL;
+    for (const cui__frame *up = frame; up; up = up->up) in = cui__rect_intersect(in, up->rect);
+    for (; frame; frame = frame->up) {
+        cui_rect q = frame->rect;
+        float rad[4] = { frame->radius.tl, frame->radius.tr, frame->radius.br, frame->radius.bl };
+        for (int k = 0; k < 4; k++) {
+            bool right = k == 1 || k == 2, bottom = k >= 2;
+            float c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
+            /* how far the box starts from the frame's corner */
+            float x = right ? q.x + q.w - in.x - in.w : in.x - q.x, y = bottom ? q.y + q.h - in.y - in.h : in.y - q.y;
+            if (x >= c || y >= c) continue;
+            float out = hypotf(c - x, c - y) - c;
+            if (out <= 0) continue;   /* inside the arc */
+            own[k] = CUI_MAX(own[k], c);
+            /* only a part of the arc is in the box. Of several such frames the one that cuts off the most counts */
+            if ((x > 0.01f || y > 0.01f || c * 2 > CUI_MIN(in.w, in.h)) && out > most) { most = out; cut = frame; }
+        }
+    }
+    if (cut) cui__draw_rect_part(ui, cut->rect, cut->radius, r, bg);
+    else if (own[0] > 0 || own[1] > 0 || own[2] > 0 || own[3] > 0) cui_draw_rect(ui, in, (cui_corners){ own[0], own[1], own[2], own[3] }, bg);
+    else cui_draw_rect(ui, r, CUI_CORNERS(0), bg);
+}
+
+/* v in whole pixels; false when it is not (nearly) whole or out of range */
+static bool cui__whole_px(float v, int *px) {
+    if (!(fabsf(v) < 1e7f)) return false;
+    *px = (int)lroundf(v);
+    return fabsf(v - (float)*px) < 0.02f;
+}
+
+/** Tells the renderer that a painted scroll area moved by whole pixels along one axis (cui_scroll_blit), and
+ * records where it is for the next frame. Its commands start at cmd_first. */
+static void cui__scroll_hint(cui_ctx *ui, cui_node *n, cui_rect clip, int cmd_first) {
+    cui_scroll_state *st = cui_state(ui, n->id, sizeof *st);
+    int cmd_last = ui->dl.cmd_count;
+    while (cmd_last > cmd_first && ui->dl.cmd[cmd_last - 1].index_count == 0) cmd_last--;
+    float s = ui->scale > 0.0f ? ui->scale : 1.0f;
+    float was_x = st->prev_scroll_x, was_y = st->prev_scroll_y;
+    cui_rect was = st->prev_rect, r = n->rect;
+    bool had = st->has_prev;
+    st->prev_scroll_x = n->scroll_x;
+    st->prev_scroll_y = n->scroll_y;
+    st->prev_rect = r;
+    st->has_prev = true;
+
+    if (!had || cmd_last <= cmd_first || ui->dl.scroll_blit_count >= CUI__MAX_SCROLL_BLITS) return;
+    if (!(fabsf(s - roundf(s)) < 0.001f && roundf(s) >= 1.0f)) return;
+    if (fabsf(r.x - was.x) >= 0.1f || fabsf(r.y - was.y) >= 0.1f || fabsf(r.w - was.w) >= 0.1f || fabsf(r.h - was.h) >= 0.1f) return;
+    int sx, sy, old_x, old_y;
+    if (!cui__whole_px(n->scroll_x * s, &sx) || !cui__whole_px(n->scroll_y * s, &sy) ||
+        !cui__whole_px(was_x * s, &old_x) || !cui__whole_px(was_y * s, &old_y)) return;
+    int dx = sx - old_x, dy = sy - old_y;
+    if ((dx != 0) == (dy != 0)) return;
+    if (n->rtl) { sx = -sx; dx = -dx; }   /* there the content moves right as it scrolls on */
+
+    cui_rect vr = cui__rect_intersect(r, clip);
+    int x0 = (int)ceilf(vr.x * s), y0 = (int)ceilf(vr.y * s);
+    int x1 = (int)floorf((vr.x + vr.w) * s), y1 = (int)floorf((vr.y + vr.h) * s);
+    /* what cui__paint_scrollbars draws over the content does not move with it: the bars and the faded edges */
+    bool can_x = (n->flags & CUI_NF_SCROLL_X) != 0;
+    if (st->content_h > st->view_h + 0.5f) x1 -= (int)ceilf(CUI__SCROLLBAR_ZONE * s);
+    if (can_x && st->content_w > st->view_w + 0.5f) y1 -= (int)ceilf(CUI__SCROLLBAR_ZONE * s);
+    if (st->fade.a > 0) {
+        float max_x = st->content_w - r.w, max_y = st->content_h - r.h;
+        if (max_y > 0.5f) {
+            int fh = (int)ceilf(CUI_MIN(36.0f, r.h * 0.2f) * s) + 1;
+            if (st->y > 0.0f || was_y > 0.0f) y0 += fh;
+            if (st->y < max_y || was_y < max_y) y1 -= fh;
+        }
+        if (can_x && max_x > 0.5f) {
+            int fw = (int)ceilf(CUI_MIN(36.0f, r.w * 0.15f) * s) + 1;
+            bool before = st->x > 0.0f || was_x > 0.0f, after = st->x < max_x || was_x < max_x;
+            if (n->rtl ? after : before) x0 += fw;
+            if (n->rtl ? before : after) x1 -= fw;
+        }
+    }
+    int along = dx ? x1 - x0 : y1 - y0, across = dx ? y1 - y0 : x1 - x0, d = dx ? dx : dy;
+    if (across <= 32 || along <= 64 || d <= -(along - 32) || d >= along - 32) return;
+    ui->dl.scroll_blits[ui->dl.scroll_blit_count++] = (cui_scroll_blit){
+        .id = n->id, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1, .dy_px = dy, .scroll_y_px = sy,
+        .cmd_first = cmd_first, .cmd_last = cmd_last, .dx_px = dx, .scroll_x_px = sx
+    };
+    (void)cui__draw_split(ui);
+}
+
+/** Paint a node and its children. frame is the nearest box around it that clips and has rounded corners, or NULL. */
+static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame *frame) {
     cui_node *n = &ui->nodes[i];
     cui_rect r = n->rect;
     /* cull nodes outside the clip (and their subtree) */
@@ -1023,7 +1274,7 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
     }
     bool xf = n->opacity < 0.999f || n->scale != 1.0f || n->tx != 0 || n->ty != 0;
     if (xf) cui__push_xform(ui, n->scale, r.x + r.w * 0.5f, r.y + r.h * 0.5f, n->opacity, n->tx, n->ty);
-    if (n->flags & (CUI_NF_INTERACTIVE | CUI_NF_BLOCKER | CUI_NF_HIT_OPAQUE | CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) {
+    if (n->flags & (CUI_NF_INTERACTIVE | CUI_NF_BLOCKER | CUI_NF_HIT_OPAQUE | CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y | CUI_HIT_SWIPE)) {
         cui_rect hr = (n->flags & CUI_NF_BLOCKER) ? r : cui__rect_intersect(cui__xform_rect(ui, r), clip);
         cui__add_hit(ui, n->id, hr, n->flags);
     }
@@ -1031,7 +1282,10 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
     /* a clipping box draws its outline over its children, so a header or a
      * row background inside it never hides the edge */
     bool border_after = (n->flags & CUI_NF_CLIP) && n->border > 0 && n->border_color.a;
-    if (border_after) { if (n->bg.a) cui_draw_rect(ui, r, n->radius, n->bg); }
+    if (n->scale != 1.0f || n->tx != 0 || n->ty != 0) frame = NULL;   /* its rectangle is not where this one is drawn */
+    bool rounded = n->radius.tl > 0 || n->radius.tr > 0 || n->radius.br > 0 || n->radius.bl > 0;
+    if (frame && n->bg.a && !rounded && !(n->border > 0 && n->border_color.a)) cui__fill_in_frame(ui, frame, r, n->bg);
+    else if (border_after) { if (n->bg.a) cui_draw_rect(ui, r, n->radius, n->bg); }
     else if (n->bg.a || (n->border > 0 && n->border_color.a)) cui_draw_rect_border(ui, r, n->radius, n->bg, n->border_color, n->border);
     if (n->elevation && n->bg.a > 200 && ui->mode == CUI_THEME_DARK) cui__draw_top_light(ui, r, n->radius, n->elevation == CUI_ELEVATION_RESTING ? 0.045f : 0.085f);
     if (n->paint && !(n->flags & CUI_NF_PAINT_AFTER)) n->paint(ui, n, n->paint_data);
@@ -1052,76 +1306,35 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
         n->text = text;
     }
     bool clips = (n->flags & (CUI_NF_CLIP | CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) != 0;
-    bool is_vscroll = (n->flags & CUI_NF_SCROLL_Y) != 0 && !xf && ui->dl.xform_depth == 1;
-    int scroll_cmd_first = is_vscroll ? cui__draw_split(ui) : 0;
+    bool is_scroll = (n->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) != 0 && !xf && ui->dl.xform_depth == 1;
+    int scroll_cmd_first = is_scroll ? cui__draw_split(ui) : 0;
     cui_rect child_clip = clip;
+    cui__frame own = { r, n->radius, frame };
     if (clips) {
         cui_push_clip(ui, r);
         child_clip = cui__rect_intersect(clip, cui__xform_rect(ui, r));
+        if (rounded) frame = &own;
     }
     bool any_overlay = false;
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
         if (ui->nodes[c].flags & CUI_NF_OVERLAY) { any_overlay = true; continue; }
-        cui__paint_node(ui, c, child_clip);
+        cui__paint_node(ui, c, child_clip, frame);
     }
     bool any_top = false;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
         if (ui->nodes[c].flags & CUI_NF_ON_TOP) { any_top = true; continue; }
-        cui__paint_node(ui, c, child_clip);
+        cui__paint_node(ui, c, child_clip, frame);
     }
     if (any_top)
         for (int c = n->first; c >= 0; c = ui->nodes[c].next)
-            if (ui->nodes[c].flags & CUI_NF_ON_TOP) cui__paint_node(ui, c, child_clip);
+            if (ui->nodes[c].flags & CUI_NF_ON_TOP) cui__paint_node(ui, c, child_clip, frame);
     if (any_overlay)
         for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next)
-            if (ui->nodes[c].flags & CUI_NF_OVERLAY) cui__paint_node(ui, c, child_clip);
+            if (ui->nodes[c].flags & CUI_NF_OVERLAY) cui__paint_node(ui, c, child_clip, frame);
     if (clips) cui_pop_clip(ui);
     n = &ui->nodes[i];
-    if (is_vscroll) {
-        int scroll_cmd_last = ui->dl.cmd_count;
-        while (scroll_cmd_last > scroll_cmd_first && ui->dl.cmd[scroll_cmd_last - 1].index_count == 0)
-            scroll_cmd_last--;
-        cui_scroll_state *st = cui_state(ui, n->id, sizeof *st);
-        float sc = ui->scale > 0.0f ? ui->scale : 1.0f;
-        bool whole_scale = fabsf(sc - roundf(sc)) < 0.001f && roundf(sc) >= 1.0f;
-        float cur_sy_f = n->scroll_y * sc;
-        float prev_sy_f = st->prev_scroll_y * sc;
-        if (whole_scale && st->has_prev && st->fade.a == 0 && fabsf(n->scroll_x - st->prev_scroll_x) < 0.01f &&
-            fabsf(n->rect.x - st->prev_rect.x) < 0.1f && fabsf(n->rect.y - st->prev_rect.y) < 0.1f &&
-            fabsf(n->rect.w - st->prev_rect.w) < 0.1f && fabsf(n->rect.h - st->prev_rect.h) < 0.1f &&
-            scroll_cmd_last > scroll_cmd_first &&
-            isfinite(cur_sy_f) && isfinite(prev_sy_f) && fabsf(cur_sy_f) < 1e7f && fabsf(prev_sy_f) < 1e7f) {
-            int cur_sy_px = (int)lroundf(cur_sy_f);
-            int prev_sy_px = (int)lroundf(prev_sy_f);
-            int dy_px = cur_sy_px - prev_sy_px;
-            if (dy_px != 0 && fabsf(cur_sy_f - (float)cur_sy_px) < 0.02f &&
-                fabsf(prev_sy_f - (float)prev_sy_px) < 0.02f &&
-                ui->dl.scroll_blit_count < CUI__MAX_SCROLL_BLITS) {
-                cui_rect vr = cui__rect_intersect(n->rect, clip);
-                int sx0 = (int)ceilf(vr.x * sc);
-                int sy0 = (int)ceilf(vr.y * sc);
-                int sx1 = (int)floorf((vr.x + vr.w) * sc);
-                int sy1 = (int)floorf((vr.y + vr.h) * sc);
-                if (st->content_h > st->view_h + 0.5f) {
-                    sx1 -= (int)ceilf(CUI__SCROLLBAR_ZONE * sc);
-                }
-                if ((n->flags & CUI_NF_SCROLL_X) && st->content_w > st->view_w + 0.5f) {
-                    sy1 -= (int)ceilf(CUI__SCROLLBAR_ZONE * sc);
-                }
-                int vh_px = sy1 - sy0;
-                if (sx1 - sx0 > 32 && vh_px > 64 && dy_px > -(vh_px - 32) && dy_px < vh_px - 32) {
-                    ui->dl.scroll_blits[ui->dl.scroll_blit_count++] = (cui_scroll_blit){
-                        n->id, sx0, sy0, sx1, sy1, dy_px, cur_sy_px, scroll_cmd_first, scroll_cmd_last
-                    };
-                    (void)cui__draw_split(ui);
-                }
-            }
-        }
-        st->prev_scroll_x = n->scroll_x;
-        st->prev_scroll_y = n->scroll_y;
-        st->prev_rect = n->rect;
-        st->has_prev = true;
-    } else if (n->flags & CUI_NF_SCROLL_Y) {
+    if (is_scroll) cui__scroll_hint(ui, n, clip, scroll_cmd_first);
+    else if (n->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) {
         cui_scroll_state *st = cui_state(ui, n->id, sizeof *st);
         st->has_prev = false;
     }
@@ -1135,19 +1348,29 @@ void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags) { cu
 
 #define CUI__WHEEL_XFORM 0x5E1F0A2Du   /* salts the id of a wheel area's recorded transform */
 
-void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r) {
+/* the visible part of r, on the screen: under the transform and inside the clip of the moment */
+static cui_rect cui__paint_visible(cui_ctx *ui, cui_rect r) {
     cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
     float s = ui->scale;
-    cui_rect cp = { clip.x / s, clip.y / s, clip.w / s, clip.h / s };
+    return cui__rect_intersect(cui__xform_rect(ui, r), (cui_rect){ clip.x / s, clip.y / s, clip.w / s, clip.h / s });
+}
+
+void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r) {
+    float s = ui->scale;
     /* it can always scroll, so the wheel stops here instead of going on to the page */
     cui_scroll_state *ss = cui_state(ui, id, sizeof *ss);
     ss->view_w = r.w; ss->view_h = r.h;
     ss->content_w = r.w + 1e6f; ss->content_h = r.h + 1e6f;
-    cui__add_hit(ui, id, cui__rect_intersect(cui__xform_rect(ui, r), cp), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
+    cui__add_hit(ui, id, cui__paint_visible(ui, r), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
     /* the transform it was drawn with, for cui__wheel_point while the wheel is handled next frame */
     cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
     cui_xform *wx = cui_state(ui, id ^ CUI__WHEEL_XFORM, sizeof *wx);
     *wx = (cui_xform){ .scale = x.scale, .ox = x.ox / s, .oy = x.oy / s };
+}
+
+void cui__paint_zoom_hit(cui_ctx *ui, cui_id id, cui_rect r, bool disabled) {
+    cui__paint_wheel_hit(ui, id, r);
+    if (!disabled) cui__add_hit(ui, id, cui__paint_visible(ui, r), CUI_HIT_PINCH);
 }
 
 cui_vec2 cui__wheel_point(cui_ctx *ui, cui_id id) {
@@ -1173,11 +1396,15 @@ void cui_wheel_region(cui_ctx *ui, cui_id id, cui_rect rect) {
     if (!cui_is_disabled(ui)) cui__paint_wheel_hit(ui, id, rect);   /* a disabled canvas leaves the wheel to the page */
 }
 
+void cui_pinch_region(cui_ctx *ui, cui_id id, cui_rect rect) {
+    if (!cui_is_disabled(ui)) cui__add_hit(ui, id, cui__paint_visible(ui, rect), CUI_HIT_PINCH);
+}
+
 void cui__paint(cui_ctx *ui) {
     if (ui->node_count == 0) return;
     cui_rect full = { 0, 0, ui->vw, ui->vh };
     ui->current_layer = 0;
-    cui__paint_node(ui, 0, full);
+    cui__paint_node(ui, 0, full, NULL);
     /* floating layers, by z then creation order */
     int n = ui->float_count;
     int *order = cui__frame_alloc(ui, sizeof(int) * (size_t)(n > 0 ? n : 1));
@@ -1189,7 +1416,7 @@ void cui__paint(cui_ctx *ui) {
     }
     for (int k = 0; k < n; k++) {
         ui->current_layer = ui->nodes[order[k]].id;
-        cui__paint_node(ui, order[k], full);
+        cui__paint_node(ui, order[k], full, NULL);
     }
     ui->current_layer = 0;
 }

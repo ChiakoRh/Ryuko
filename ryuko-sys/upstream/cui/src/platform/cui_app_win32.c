@@ -104,6 +104,7 @@ typedef struct {
         cui_window_placement saved;
     } full;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
+    int64_t last_vsync_qpc;   /* the vertical blank the last software frame was drawn for, in QueryPerformanceCounter ticks */
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
 } cui__win32;
 
@@ -120,6 +121,7 @@ static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
 static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride);
 static bool cui__win32_sw_surface_holds(cui_app *app, int width, int height);
+static bool cui__win32_sw_vsync_wait(cui_app *app);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -836,6 +838,8 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             w->width = LOWORD(lp);
             w->height = HIWORD(lp);
             if (wp == SIZE_MINIMIZED && app->title_bar) cui_input_mouse_leave(ui);   /* minimized under the pointer, from the app's minimize button */
+            /* back from the taskbar, Windows may have dropped the picture and ask for only a part of it in WM_PAINT */
+            if (wp != SIZE_MINIMIZED) app->force_present = true;
             cui_request_redraw(ui);
             if (!app->in_frame && w->in_size_move && w->width > 0 && w->height > 0) cui__app_live_frame(app);
         }
@@ -848,13 +852,34 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         break;   /* DefWindowProc runs the command */
     }
     case WM_EXITSIZEMOVE: if (w) w->in_size_move = false; return 0;
+    case WM_SHOWWINDOW:
+        if (wp) {   /* what was drawn while the window was hidden went nowhere */
+            app->force_present = true;
+            cui_request_redraw(ui);
+        }
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        BeginPaint(hwnd, &ps);
+        HDC paint_dc = BeginPaint(hwnd, &ps);
+        bool replayed = false;
+        /* the software renderer's surface still has the last frame: copy the lost part from it. A frame
+         * with nothing new in it would present nothing, so every other window presents a whole one. */
+        if (paint_dc && w && !app->sw_pixels && app->presented_once && !app->discard_frame &&
+            cui__win32_sw_surface_holds(app, w->width, w->height)) {
+            int x0 = ps.rcPaint.left < 0 ? 0 : ps.rcPaint.left;
+            int y0 = ps.rcPaint.top < 0 ? 0 : ps.rcPaint.top;
+            int x1 = ps.rcPaint.right > w->width ? w->width : ps.rcPaint.right;
+            int y1 = ps.rcPaint.bottom > w->height ? w->height : ps.rcPaint.bottom;
+            if (x1 > x0 && y1 > y0 &&
+                BitBlt(paint_dc, x0, y0, x1 - x0, y1 - y0, w->alpha_dc, x0, y0, SRCCOPY) &&
+                GdiFlush()) {
+                replayed = true;
+            }
+        }
         EndPaint(hwnd, &ps);
-        if (w && w->composition) app->force_present = true;   /* also after showing an already drawn hidden window */
+        if (!replayed) app->force_present = true;
         if (!app->in_frame && w && w->in_size_move) cui__app_live_frame(app);
-        cui_request_redraw(ui);
+        if (!replayed) cui_request_redraw(ui);
         return 0;
     }
     case WM_ERASEBKGND:
@@ -1044,6 +1069,7 @@ bool cui__plat_init(cui_app *app) {
     WCHAR title[256];
     MultiByteToWideChar(CP_UTF8, 0, app->title, -1, title, 256);
     app->plat = w;
+    app->sw_vsync_wait = cui__win32_sw_vsync_wait;
     if (app->title_bar) w->scale = scale;   /* the first WM_NCCALCSIZE comes inside CreateWindowExW */
     const cui_window_placement *pl = app->desc.placement;
     int left = CW_USEDEFAULT, top = CW_USEDEFAULT;
@@ -1542,6 +1568,68 @@ void cui__plat_wait(cui_app *app, double timeout) {
     }
 }
 
+/* Waits for the next vertical blank by the DWM's own account of them: the clock would drift
+ * against the display. False when it has none that fits this window. The DWM tells the timing
+ * of one monitor, the primary; on another with a different rate the clock is the better guess. */
+static bool cui__win32_sw_vsync_wait(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!w || w->in_size_move) return false;
+    DWM_TIMING_INFO ti;
+    memset(&ti, 0, sizeof ti);
+    ti.cbSize = sizeof ti;
+    if (FAILED(DwmGetCompositionTimingInfo(NULL, &ti))) return false;
+    if (ti.qpcRefreshPeriod == 0 || ti.qpcRefreshPeriod >= (QPC_TIME)(INT64_MAX / 4) ||
+        ti.qpcVBlank == 0 || ti.qpcVBlank >= (QPC_TIME)(INT64_MAX / 2))
+        return false;
+
+    static LARGE_INTEGER freq;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    if (freq.QuadPart <= 0) return false;
+
+    double period = (double)ti.qpcRefreshPeriod / (double)freq.QuadPart;
+    if (period < 1.0 / 1000.0 || period > 1.0 / 24.0) return false;
+
+    double dwm_hz = 1.0 / period;
+    if (app->hz >= 24.0 && fabs(dwm_hz - app->hz) > app->hz * 0.05) return false;
+
+    LARGE_INTEGER now_li;
+    QueryPerformanceCounter(&now_li);
+    int64_t now_qpc = now_li.QuadPart;
+    int64_t period_qpc = (int64_t)ti.qpcRefreshPeriod;
+    /* Anchor ~0.25 ms after hardware VBlank so DWM has just latched the previous
+     * composition and we get the full refresh interval before the next VBlank. */
+    int64_t phase_qpc = (int64_t)ti.qpcVBlank + freq.QuadPart / 4000;
+    if (llabs(now_qpc - phase_qpc) >= (int64_t)freq.QuadPart * 60) return false;
+
+    if (w->last_vsync_qpc > 0 && now_qpc >= w->last_vsync_qpc + period_qpc) {
+        /* Already in a new VBlank slot (after idle or a heavy frame): start immediately
+         * and re-anchor to the nearest VBlank grid point so waking just before VBlank
+         * does not trigger a second frame immediately afterward. */
+        int64_t diff = now_qpc - phase_qpc;
+        int64_t half = period_qpc / 2;
+        int64_t k = diff >= 0 ? ((diff + half) / period_qpc) : -((-diff + half) / period_qpc);
+        w->last_vsync_qpc = phase_qpc + k * period_qpc;
+        return true;
+    }
+
+    int64_t floor_qpc = now_qpc;
+    if (w->last_vsync_qpc > 0) {
+        int64_t min_next = w->last_vsync_qpc + period_qpc / 2;
+        if (min_next > floor_qpc) floor_qpc = min_next;
+    }
+    int64_t diff = floor_qpc - phase_qpc;
+    int64_t k = diff > 0 ? ((diff + period_qpc - 1) / period_qpc) : -((-diff) / period_qpc);
+    int64_t target_qpc = phase_qpc + k * period_qpc;
+    if (target_qpc - now_qpc > period_qpc + period_qpc / 2)
+        target_qpc = now_qpc + period_qpc;
+
+    double target_s = (double)target_qpc / (double)freq.QuadPart;
+    for (double left = target_s - cui__plat_now(); left > 0.0005 && app->running; left = target_s - cui__plat_now())
+        cui__plat_wait(app, left);
+    w->last_vsync_qpc = target_qpc;
+    return true;
+}
+
 static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride) {
     cui__win32 *w = app ? cui__w(app) : NULL;
     if (!w || w->composition || app->backdrop.active != CUI_BACKDROP_NONE || width <= 0 || height <= 0)
@@ -1584,7 +1672,18 @@ bool cui__plat_present_part(cui_app *app, const void *bgra, int width, int heigh
 }
 
 double cui__plat_refresh_hz(cui_app *app) {
-    return GetDeviceCaps(cui__w(app)->hdc, VREFRESH);   /* 0 or 1 means the hardware default: unknown */
+    cui__win32 *w = cui__w(app);
+    /* of the monitor the window is on: the device context may answer for the primary one */
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    DEVMODEW dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    if (GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi) &&
+        EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+        return (double)dm.dmDisplayFrequency;
+    return GetDeviceCaps(w->hdc, VREFRESH);   /* 0 or 1 means the hardware default: unknown */
 }
 
 void cui__plat_gl_release(cui_app *app) {

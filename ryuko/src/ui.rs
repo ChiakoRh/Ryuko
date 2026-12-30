@@ -7,6 +7,7 @@ use ryuko_sys as sys;
 use crate::app::{trampoline, InputEvent, InputRoute};
 use crate::arena::Arena;
 use crate::canvas::Color;
+use crate::layout::Align;
 
 /// A logical size, as CUI's `cui_size`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -99,6 +100,12 @@ impl BoxOpts {
     pub fn border(mut self, width: f32, color: Color) -> Self {
         self.raw.border = width;
         self.raw.border_color = color.0;
+        self
+    }
+
+    /// Cross-axis alignment of the children.
+    pub fn align(mut self, align: Align) -> Self {
+        self.raw.align = align.raw();
         self
     }
 }
@@ -262,7 +269,7 @@ impl ButtonOpts {
 }
 
 /// A widget rectangle in logical points.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -342,6 +349,8 @@ impl<'a> Ui<'a> {
             down: event.down,
             focused: event.focused,
             text: text.as_ptr(),
+            phase: event.phase.raw(),
+            scale: event.scale,
         };
         let user = (&mut route as *mut F).cast::<c_void>();
         unsafe { sys::cui_dispatch_input(self.raw, &raw, Some(trampoline::<F>), user) };

@@ -152,6 +152,7 @@ pub struct MonthCalendarOpts {
     day_names: Vec<String>,
     hour12: bool,
     today: Option<Date>,
+    movable: bool,
 }
 
 impl MonthCalendarOpts {
@@ -194,6 +195,13 @@ impl MonthCalendarOpts {
         self.today = Some(today);
         self
     }
+
+    /// Events can be dragged to another day; `MonthCalendarResult::moved`
+    /// reports the drop so the caller can shift the event.
+    pub fn movable(mut self, movable: bool) -> Self {
+        self.movable = movable;
+        self
+    }
 }
 
 /// What `month_calendar` reports. Mirrors `cui_month_result`.
@@ -207,6 +215,10 @@ pub struct MonthCalendarResult {
     pub day_activated: bool,
     /// The arrows, Today or the keys changed the month.
     pub month_changed: bool,
+    /// The event dropped on another day this frame, if any.
+    pub moved: Option<usize>,
+    /// Days to add to the dropped event's start (and end, if it has one).
+    pub moved_days: i32,
 }
 
 impl Ui<'_> {
@@ -248,6 +260,7 @@ impl Ui<'_> {
         options.day_names = day_names.as_ptr();
         options.hour12 = opts.hour12;
         options.today = opts.today.map_or_else(zeroed, Into::into);
+        options.movable = opts.movable;
         let mut selected_value: Option<sys::cui_date> =
             selected.as_ref().map(|date| (**date).into());
         options.selected = selected_value
@@ -274,6 +287,8 @@ impl Ui<'_> {
             day_clicked: out.day_clicked,
             day_activated: out.day_activated,
             month_changed: out.month_changed,
+            moved: usize::try_from(out.moved).ok(),
+            moved_days: out.moved_days,
         }
     }
 

@@ -273,6 +273,15 @@ impl Theme<'_> {
     pub fn set_font_scale(&mut self, scale: f32) {
         self.raw.font_scale = scale;
     }
+
+    /// Button and inspector gaps and padding, default `1`; `0` also means `1`.
+    pub fn spacing(&self) -> f32 {
+        self.raw.spacing
+    }
+
+    pub fn set_spacing(&mut self, spacing: f32) {
+        self.raw.spacing = spacing;
+    }
 }
 
 /// One of the four text-size steps in a `Theme`.

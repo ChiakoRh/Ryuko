@@ -14,7 +14,6 @@
 #define MD_MAX_RUN 64        /* longer runs of * _ ~ are plain text */
 #define MD_MAX_TICKS 32      /* longer runs of backticks are plain text */
 #define MD_MAX_COLS 32       /* table columns beyond this are dropped */
-#define MD_SHEAR 0.2f        /* slant of the synthesized italic (about 11 degrees) */
 
 /* ------------------------------------------------------------------------ */
 /* Lines                                                                    */
@@ -568,13 +567,6 @@ typedef struct {
     bool underline_rest;          /* links keep a full underline (text on a colored surface) */
 } md_paint;
 
-/* Slants the glyphs drawn since v0 around the baseline: a synthesized italic. */
-static void md_shear(cui_ctx *ui, int v0, float base) {
-    cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
-    float by = base * ui->scale * x.scale + x.oy;
-    for (int v = v0; v < ui->dl.vtx_count; v++) ui->dl.vtx[v].x += MD_SHEAR * (by - ui->dl.vtx[v].y);
-}
-
 static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
     md_paint *p = data;
     const md_font *f = &p->f;
@@ -596,7 +588,7 @@ static void md_paint_inline(cui_ctx *ui, cui_node *n, void *data) {
         float tx = x + (s->lead ? f->pad : 0);
         int v0 = ui->dl.vtx_count;
         cui__draw_text_line(ui, font, size, tx, base - cui__font_ascent(ui, font, size), col, s->p, s->len, false);
-        if (s->style & MS_EM) md_shear(ui, v0, base);
+        if (s->style & MS_EM) cui__shear_text(ui, v0, base);
         if (s->style & MS_STRIKE) cui_draw_rect(ui, (cui_rect){ x, base - f->size * 0.3f, s->w, th }, CUI_CORNERS(0), col);
         if (s->link >= 0) {
             float a = p->underline_rest ? 0.8f + 0.2f * hv : 0.35f + 0.65f * hv;

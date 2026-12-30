@@ -57,7 +57,9 @@ static const char *const const_sql[] = { "null", "true", "false", NULL };
 static const char *const none[] = { NULL };
 
 cui__lang cui__lang_for(const char *lang) {
-    cui__lang l = { none, none, NULL, NULL, false, false, false, false };
+    cui__lang l;
+    memset(&l, 0, sizeof l);
+    l.kw = none; l.types = none;
     if (!lang) return l;
     if (!strcmp(lang, "c") || !strcmp(lang, "cpp") || !strcmp(lang, "c++") || !strcmp(lang, "h")) {
         l.kw = kw_c; l.types = ty_c; l.line_comment = "//"; l.block_comments = true; l.hash_preproc = true;
@@ -74,6 +76,8 @@ cui__lang cui__lang_for(const char *lang) {
     } else if (!strcmp(lang, "sql")) {
         l.kw = kw_sql; l.types = ty_sql; l.consts = const_sql; l.line_comment = "--"; l.block_comments = true;
         l.no_caps_types = true; l.fold_case = true;
+    } else if (!strcmp(lang, "html") || !strcmp(lang, "xml")) {
+        l.markup = true;
     } else if (!strcmp(lang, "text") || !strcmp(lang, "plain")) {
         l.plain = true;
     }
@@ -98,23 +102,135 @@ static bool cui__in_list(const char *const *list, const char *s, int n, bool fol
 static bool cui__ident_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80; }
 static bool cui__ident_char(char c) { return cui__ident_start(c) || (c >= '0' && c <= '9'); }
 
-/* Tokenize one line. *in_block carries an open block comment between lines. */
-int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap) {
+/* Tokenize one line. *state carries multi-line lexical state between lines:
+ * 0 normal, 1 block/markup comment, 2 inside markup tag, 3/4 inside "/' attr, 5 CDATA. */
+int cui__tokenize_ex(const cui__lang *L, bool json, const char *s, int n, int *state, cui__tok *out, int cap) {
     int count = 0, i = 0;
 #define EMIT(st, ln, k) do { if (count < cap) { out[count].start = (st); out[count].len = (ln); out[count].kind = (uint8_t)(k); count++; } } while (0)
     if (L->plain) { if (n > 0) EMIT(0, n, TK_TEXT); return count; }
+    if (L->markup) {
+        while (i < n) {
+            if (*state == 1) {
+                int st = i;
+                while (i < n && !(s[i] == '-' && i + 2 < n && s[i + 1] == '-' && s[i + 2] == '>')) i++;
+                if (i < n) { i += 3; *state = 0; }
+                EMIT(st, i - st, TK_COMMENT);
+                continue;
+            }
+            if (*state == 5) {
+                int st = i;
+                while (i < n && !(s[i] == ']' && i + 2 < n && s[i + 1] == ']' && s[i + 2] == '>')) i++;
+                if (i > st) EMIT(st, i - st, TK_TEXT);
+                if (i < n) { EMIT(i, 3, TK_PUNCT); i += 3; *state = 0; }
+                continue;
+            }
+            if (*state == 3 || *state == 4) {
+                char q = *state == 3 ? '"' : '\'';
+                int qs = i;
+                while (i < n && s[i] != q) i++;
+                if (i < n) { i++; *state = 2; }
+                EMIT(qs, i - qs, TK_STRING);
+                continue;
+            }
+            if (*state == 2) {
+                while (i < n && *state == 2) {
+                    if (s[i] == '>') {
+                        EMIT(i, 1, TK_PUNCT);
+                        i++;
+                        *state = 0;
+                    } else if (s[i] == ' ' || s[i] == '\t') {
+                        char wc = s[i];
+                        int ws = i;
+                        while (i < n && s[i] == wc) i++;
+                        EMIT(ws, i - ws, TK_TEXT);
+                    } else if (s[i] == '"' || s[i] == '\'') {
+                        char q = s[i];
+                        int qs = i++;
+                        while (i < n && s[i] != q) i++;
+                        if (i < n) i++;
+                        else *state = (q == '"') ? 3 : 4;
+                        EMIT(qs, i - qs, TK_STRING);
+                    } else if (cui__ident_start(s[i])) {
+                        int as = i;
+                        while (i < n && (cui__ident_char(s[i]) || s[i] == '-' || s[i] == ':')) i++;
+                        EMIT(as, i - as, TK_TYPE);
+                    } else {
+                        EMIT(i, 1, TK_PUNCT);
+                        i++;
+                    }
+                }
+                continue;
+            }
+            if (s[i] == '<') {
+                if (i + 3 < n && s[i + 1] == '!' && s[i + 2] == '-' && s[i + 3] == '-') {
+                    int st = i;
+                    i += 4;
+                    *state = 1;
+                    while (i < n && !(s[i] == '-' && i + 2 < n && s[i + 1] == '-' && s[i + 2] == '>')) i++;
+                    if (i < n) { i += 3; *state = 0; }
+                    EMIT(st, i - st, TK_COMMENT);
+                    continue;
+                }
+                if (i + 8 < n && strncmp(s + i, "<![CDATA[", 9) == 0) {
+                    EMIT(i, 9, TK_PUNCT);
+                    i += 9;
+                    *state = 5;
+                    continue;
+                }
+                if (!cui__markup_tag_open(s, n, i)) {
+                    EMIT(i, 1, TK_TEXT);
+                    i++;
+                    continue;
+                }
+                int st = i++;
+                if (i < n && (s[i] == '/' || s[i] == '!' || s[i] == '?')) i++;
+                EMIT(st, i - st, TK_PUNCT);
+                int tn = i;
+                while (i < n && (cui__ident_char(s[i]) || s[i] == '-' || s[i] == ':')) i++;
+                if (i > tn) EMIT(tn, i - tn, TK_KEYWORD);
+                *state = 2;
+                continue;
+            }
+            if (s[i] == '&') {
+                int es = i++;
+                while (i < n && s[i] != ';' && s[i] != '<' && s[i] != '&' && s[i] != ' ' && s[i] != '\t') i++;
+                if (i > es + 1 && i < n && s[i] == ';') { i++; EMIT(es, i - es, TK_CONST); continue; }
+                EMIT(es, i - es, TK_TEXT);
+                continue;
+            }
+            if (s[i] == ' ' || s[i] == '\t') {
+                char wc = s[i];
+                int ws = i;
+                while (i < n && s[i] == wc) i++;
+                EMIT(ws, i - ws, TK_TEXT);
+                continue;
+            }
+            int st = i;
+            while (i < n && s[i] != '<' && s[i] != '&' && s[i] != ' ' && s[i] != '\t') i++;
+            EMIT(st, i - st, TK_TEXT);
+        }
+        return count;
+    }
     while (i < n) {
-        if (*in_block) {
+        if (*state == 1) {
             int st = i;
             while (i < n && !(s[i] == '*' && i + 1 < n && s[i + 1] == '/')) i++;
-            if (i < n) { i += 2; *in_block = false; }
+            if (i < n) { i += 2; *state = 0; }
             EMIT(st, i - st, TK_COMMENT);
             continue;
         }
         char c = s[i];
         if (c == ' ' || c == '\t') { int st = i; while (i < n && (s[i] == ' ' || s[i] == '\t')) i++; EMIT(st, i - st, TK_TEXT); continue; }
         if (L->line_comment && strncmp(s + i, L->line_comment, strlen(L->line_comment)) == 0) { EMIT(i, n - i, TK_COMMENT); break; }
-        if (L->block_comments && c == '/' && i + 1 < n && s[i + 1] == '*') { *in_block = true; continue; }
+        if (L->block_comments && c == '/' && i + 1 < n && s[i + 1] == '*') {
+            int st = i;
+            i += 2;
+            *state = 1;
+            while (i < n && !(s[i] == '*' && i + 1 < n && s[i + 1] == '/')) i++;
+            if (i < n) { i += 2; *state = 0; }
+            EMIT(st, i - st, TK_COMMENT);
+            continue;
+        }
         if (L->hash_preproc && c == '#') {
             int st = i;
             i++;
@@ -168,6 +284,13 @@ int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_
     return count;
 }
 
+int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap) {
+    int st = (in_block && *in_block) ? 1 : 0;
+    int r = cui__tokenize_ex(L, json, s, n, &st, out, cap);
+    if (in_block) *in_block = (st == 1);
+    return r;
+}
+
 void cui__syntax_colors(cui_ctx *ui, cui_color *c) {
     bool dark = ui->mode == CUI_THEME_DARK;
     c[TK_TEXT] = CUI_C(ui, FOREGROUND);
@@ -182,25 +305,67 @@ void cui__syntax_colors(cui_ctx *ui, cui_color *c) {
     c[TK_CONST] = dark ? cui_oklch(0.80f, 0.13f, 60, 1) : cui_oklch(0.58f, 0.16f, 50, 1);
 }
 
-/* the highlighter by language name, for other components (the diff viewer) */
-int cui__tokenize_lang(const char *lang, const char *s, int n, bool *in_block, cui__tok *out, int cap) {
+/* the highlighter by language name, for other components (the diff viewer, blame, stack trace) */
+int cui__tokenize_lang(const char *lang, const char *s, int n, int *state, cui__tok *out, int cap) {
     bool json = lang && !strcmp(lang, "json");
     cui__lang L = cui__lang_for(json ? NULL : lang);
-    return cui__tokenize(&L, json, s, n, in_block, out, cap < 256 ? cap : 256);
+    int dummy = 0;
+    return cui__tokenize_ex(&L, json, s, n, state ? state : &dummy, out, cap < 256 ? cap : 256);
 }
 
-float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, bool *in_block, float x, float y, float size, const cui_color *colors, float max_x) {
+int cui__lex_state_line(const cui__lang *L, const char *s, int n, int st) {
+    if (!L || L->plain) return 0;
+    if (L->markup) {
+        if (st == 0 && !memchr(s, '<', (size_t)n)) return 0;
+        cui__tokenize_ex(L, false, s, n, &st, NULL, 0);
+        return st;
+    }
+    if (!L->block_comments) return 0;
+    if (st == 0 && !memchr(s, '/', (size_t)n)) return 0;
+    size_t lc = L->line_comment ? strlen(L->line_comment) : 0;
+    int i = 0;
+    while (i < n) {
+        if (st == 1) {
+            while (i < n && !(s[i] == '*' && i + 1 < n && s[i + 1] == '/')) i++;
+            if (i < n) { i += 2; st = 0; }
+            continue;
+        }
+        char c = s[i];
+        if (lc && (size_t)(n - i) >= lc && strncmp(s + i, L->line_comment, lc) == 0) break;
+        if (c == '/' && i + 1 < n && s[i + 1] == '*') { st = 1; i += 2; continue; }
+        if (c == '"' || c == '\'' || (c == '`' && L->backtick)) {
+            i++;
+            while (i < n && s[i] != c) { if (s[i] == '\\' && i + 1 < n) i++; i++; }
+            if (i < n) i++;
+            continue;
+        }
+        i++;
+    }
+    return st;
+}
+
+int cui__lex_state_lang(const char *lang, const char *s, int n, int st) {
+    if (!lang || !strcmp(lang, "json")) return 0;
+    cui__lang L = cui__lang_for(lang);
+    return cui__lex_state_line(&L, s, n, st);
+}
+
+float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, int *state, float x, float y, float size, const cui_color *colors, float max_x) {
     if (!lang) {
         cui__draw_text_line(ui, CUI_FONT_MONO, size, x, y, colors[TK_TEXT], s, n, true);
         return x + cui__text_width(ui, CUI_FONT_MONO, size, s, n, true);
     }
     cui__tok tk[256];
-    int nt = cui__tokenize_lang(lang, s, n, in_block, tk, 256), pos = 0;
+    int nt = cui__tokenize_lang(lang, s, n, state, tk, 256), pos = 0;
     for (int t = 0; t < nt && x <= max_x; t++) {
         if (tk[t].start > pos) x += cui__text_width(ui, CUI_FONT_MONO, size, s + pos, tk[t].start - pos, true);
         cui__draw_text_line(ui, CUI_FONT_MONO, size, x, y, colors[tk[t].kind], s + tk[t].start, tk[t].len, true);
         x += cui__text_width(ui, CUI_FONT_MONO, size, s + tk[t].start, tk[t].len, true);
         pos = tk[t].start + tk[t].len;
+    }
+    if (pos < n && x <= max_x) {
+        cui__draw_text_line(ui, CUI_FONT_MONO, size, x, y, colors[TK_TEXT], s + pos, n - pos, true);
+        x += cui__text_width(ui, CUI_FONT_MONO, size, s + pos, n - pos, true);
     }
     return x;
 }
@@ -224,8 +389,9 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
     cui__code_paint *p = data;
     cui_rect r = n->rect;
     float fh = cui__font_line_height(ui, CUI_FONT_MONO, p->size);
+    float tab_w = cui__text_width(ui, CUI_FONT_MONO, p->size, "    ", 4, true);
     float x0 = r.x + p->pad + p->gutter, y = r.y + p->pad;
-    bool block = false;
+    int lex_state = 0;
     int line = 1, i = 0;
     cui__tok toks[256];
     while (i <= p->len) {
@@ -240,16 +406,46 @@ static void cui__paint_code(cui_ctx *ui, cui_node *n, void *data) {
             float w = cui__text_width(ui, CUI_FONT_MONO, p->size, ln, -1, true);
             cui__draw_text_line(ui, CUI_FONT_MONO, p->size, r.x + p->pad + p->gutter - 16 - w, ty, p->gutter_c, ln, -1, true);
         }
-        int nt = cui__tokenize(&p->lang, p->json, p->code + i, e - i, &block, toks, 256);
+        int line_len = e - i;
+        int nt = cui__tokenize_ex(&p->lang, p->json, p->code + i, line_len, &lex_state, toks, 256);
         float x = x0;
+        int drawn_end = 0;
         for (int k = 0; k < nt; k++) {
             const char *s = p->code + i + toks[k].start;
             int len = toks[k].len;
-            /* tabs become four spaces */
-            if (len > 0 && s[0] == '\t') { x += cui__text_width(ui, CUI_FONT_MONO, p->size, "    ", 4, true) * (float)len; continue; }
-            if (toks[k].kind != TK_TEXT || s[0] != ' ')
-                cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x, ty, p->colors[toks[k].kind], s, len, true);
-            x += cui__text_width(ui, CUI_FONT_MONO, p->size, s, len, true);
+            drawn_end = toks[k].start + len;
+            /* tabs become four spaces, without hiding text that follows in the same token */
+            int pos = 0;
+            while (pos < len) {
+                if (s[pos] == '\t') {
+                    x += tab_w;
+                    pos++;
+                    continue;
+                }
+                int st = pos;
+                while (pos < len && s[pos] != '\t') pos++;
+                int slen = pos - st;
+                bool all_sp = (toks[k].kind == TK_TEXT);
+                for (int j = st; all_sp && j < pos; j++) if (s[j] != ' ') all_sp = false;
+                if (!all_sp)
+                    cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x, ty, p->colors[toks[k].kind], s + st, slen, true);
+                x += cui__text_width(ui, CUI_FONT_MONO, p->size, s + st, slen, true);
+            }
+        }
+        /* render any remaining tail past the 256-token buffer so long lines stay visible */
+        if (drawn_end < line_len) {
+            int pos = drawn_end;
+            while (pos < line_len) {
+                if (p->code[i + pos] == '\t') {
+                    x += tab_w;
+                    pos++;
+                    continue;
+                }
+                int st = pos;
+                while (pos < line_len && p->code[i + pos] != '\t') pos++;
+                cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x, ty, p->colors[TK_TEXT], p->code + i + st, pos - st, true);
+                x += cui__text_width(ui, CUI_FONT_MONO, p->size, p->code + i + st, pos - st, true);
+            }
         }
         y += p->lh;
         line++;
@@ -512,7 +708,7 @@ typedef struct { bool init; } cui__json_state;
 
 /** The bitmap of folded objects and arrays, grown to hold `nodes` bits; growing keeps the bits there. */
 static uint8_t *cui__json_folds(cui_ctx *ui, cui_id id, int nodes) {
-    return cui_state(ui, id ^ CUI__JSON_FOLDS, (size_t)(nodes + 7) / 8);
+    return cui__state_buf(ui, id ^ CUI__JSON_FOLDS, (size_t)(nodes + 7) / 8);
 }
 
 
@@ -601,7 +797,7 @@ static char *cui__jpath(cui_ctx *ui, cui__jparse *p, int node) {
 /** Copies text into the state entry key, grown to fit, and answers it. */
 static const char *cui__json_keep(cui_ctx *ui, cui_id key, const char *text) {
     size_t n = strlen(text);
-    char *b = cui_state(ui, key, n + 1);
+    char *b = cui__state_buf(ui, key, n + 1);
     memcpy(b, text, n + 1);
     return b;
 }
@@ -756,12 +952,12 @@ static bool cui__json_view_ex_body(cui_ctx *ui, const char *id_str, const char *
 const char *cui_json_view_selected_path(cui_ctx *ui, const char *id_str) {
     cui_id id = cui_make_id(ui, id_str);
     cui__json_sel *sel = cui_state(ui, id ^ CUI__JSON_SEL, sizeof *sel);
-    return sel->has ? cui_state(ui, id ^ CUI__JSON_SEL_PATH, 1) : NULL;
+    return sel->has ? cui__state_buf(ui, id ^ CUI__JSON_SEL_PATH, 1) : NULL;
 }
 
 /** The selected node's value as text, or NULL when nothing is selected; see the header. */
 const char *cui_json_view_selected_value(cui_ctx *ui, const char *id_str) {
     cui_id id = cui_make_id(ui, id_str);
     cui__json_sel *sel = cui_state(ui, id ^ CUI__JSON_SEL, sizeof *sel);
-    return sel->has ? cui_state(ui, id ^ CUI__JSON_SEL_VALUE, 1) : NULL;
+    return sel->has ? cui__state_buf(ui, id ^ CUI__JSON_SEL_VALUE, 1) : NULL;
 }

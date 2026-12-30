@@ -4,6 +4,7 @@ use std::mem;
 use ryuko_sys as sys;
 
 use crate::canvas::Color;
+use crate::font::FontRole;
 use crate::ui::{Size, Ui};
 
 /// One kind of row in a `diff_view`, after folding. Mirrors `cui_diff_row_kind`.
@@ -622,6 +623,140 @@ pub struct CodeEditorResult {
     pub find_index: i32,
 }
 
+/// Options for `rich_editor`. Mirrors `cui_rich_editor_opts`.
+#[derive(Clone, Debug, Default)]
+pub struct RichEditorOpts {
+    width: Size,
+    height: f32,
+    size: f32,
+    read_only: bool,
+    no_toolbar: bool,
+    show_source: bool,
+    no_source_toggle: bool,
+    autofocus: bool,
+    placeholder: Option<String>,
+    font_regular: Option<FontRole>,
+    font_bold: Option<FontRole>,
+    font_italic: Option<FontRole>,
+    font_bold_italic: Option<FontRole>,
+    font_mono: Option<FontRole>,
+}
+
+impl RichEditorOpts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn width(mut self, width: Size) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// `0.0` is 360; a negative value fills the space.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// Base body font size in points; `0.0` is 14.
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = size;
+        self
+    }
+
+    /// Selection, copy and source stay; edits are refused.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// Hide the built-in formatting toolbar.
+    pub fn no_toolbar(mut self, no_toolbar: bool) -> Self {
+        self.no_toolbar = no_toolbar;
+        self
+    }
+
+    /// Start in HTML source mode.
+    pub fn show_source(mut self, show_source: bool) -> Self {
+        self.show_source = show_source;
+        self
+    }
+
+    /// Hide the WYSIWYG / HTML source toggle.
+    pub fn no_source_toggle(mut self, no_source_toggle: bool) -> Self {
+        self.no_source_toggle = no_source_toggle;
+        self
+    }
+
+    pub fn autofocus(mut self, autofocus: bool) -> Self {
+        self.autofocus = autofocus;
+        self
+    }
+
+    /// Shown while the document is empty.
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Font role for regular text; unset is the body role.
+    pub fn font_regular(mut self, font: FontRole) -> Self {
+        self.font_regular = Some(font);
+        self
+    }
+
+    /// Font role for bold text; unset is the medium role.
+    pub fn font_bold(mut self, font: FontRole) -> Self {
+        self.font_bold = Some(font);
+        self
+    }
+
+    /// Font role for italic text; unset synthesizes a slant.
+    pub fn font_italic(mut self, font: FontRole) -> Self {
+        self.font_italic = Some(font);
+        self
+    }
+
+    /// Font role for bold italic; unset synthesizes a slant from bold.
+    pub fn font_bold_italic(mut self, font: FontRole) -> Self {
+        self.font_bold_italic = Some(font);
+        self
+    }
+
+    /// Font role for inline code and code blocks; unset is the mono role.
+    pub fn font_mono(mut self, font: FontRole) -> Self {
+        self.font_mono = Some(font);
+        self
+    }
+}
+
+/// What `rich_editor` reports about the last frame. Mirrors
+/// `cui_rich_editor_result`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RichEditorResult {
+    /// The HTML buffer changed this frame.
+    pub changed: bool,
+    /// An edit did not fit in the capacity and was dropped.
+    pub refused: bool,
+    /// The editor or a toolbar popup has keyboard focus.
+    pub focused: bool,
+    /// The editor is showing raw HTML source.
+    pub source_mode: bool,
+    /// The loaded HTML holds tags, attributes or entities the visual editor
+    /// drops on edit.
+    pub has_unsupported: bool,
+    /// Blocks in the document.
+    pub block_count: i32,
+    /// Plain-text words.
+    pub word_count: i32,
+    /// Plain-text characters.
+    pub char_count: i32,
+    /// Byte length of the HTML.
+    pub html_length: i32,
+    /// URL of a link activated this frame.
+    pub clicked_link: Option<String>,
+}
+
 /// The node selected in a `json_view`: its dotted path and its value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JsonSelection {
@@ -775,6 +910,57 @@ impl<'a> Ui<'a> {
             bracket_match: result.bracket_match,
             find_matches: result.find_matches,
             find_index: result.find_index,
+        }
+    }
+
+    /// A WYSIWYG rich-text editor backed by an HTML buffer. CUI parses
+    /// external changes and writes clean semantic HTML back in place; check
+    /// `changed` before saving.
+    pub fn rich_editor(
+        &mut self,
+        id: &str,
+        buffer: &mut crate::forms::TextBuffer,
+        opts: RichEditorOpts,
+    ) -> RichEditorResult {
+        let mut raw: sys::cui_rich_editor_opts = unsafe { mem::zeroed() };
+        raw.width = opts.width.raw();
+        raw.height = opts.height;
+        raw.size = opts.size;
+        raw.read_only = opts.read_only;
+        raw.no_toolbar = opts.no_toolbar;
+        raw.show_source = opts.show_source;
+        raw.no_source_toggle = opts.no_source_toggle;
+        raw.autofocus = opts.autofocus;
+        raw.placeholder = self.opt_str(opts.placeholder.as_deref());
+        if let Some(font) = opts.font_regular {
+            raw.font_regular = font.raw();
+        }
+        if let Some(font) = opts.font_bold {
+            raw.font_bold = font.raw();
+        }
+        if let Some(font) = opts.font_italic {
+            raw.font_italic = font.raw();
+        }
+        if let Some(font) = opts.font_bold_italic {
+            raw.font_bold_italic = font.raw();
+        }
+        if let Some(font) = opts.font_mono {
+            raw.font_mono = font.raw();
+        }
+        let id = self.arena.cstr(id);
+        let (buf, cap) = buffer.raw();
+        let result = unsafe { sys::cui_rich_editor_ex(self.raw, id, buf, cap, &raw) };
+        RichEditorResult {
+            changed: result.changed,
+            refused: result.refused,
+            focused: result.focused,
+            source_mode: result.source_mode,
+            has_unsupported: result.has_unsupported,
+            block_count: result.block_count,
+            word_count: result.word_count,
+            char_count: result.char_count,
+            html_length: result.html_length,
+            clicked_link: cstr_option(result.clicked_link),
         }
     }
 

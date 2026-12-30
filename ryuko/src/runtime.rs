@@ -426,6 +426,46 @@ impl<'a> Ui<'a> {
         taken.then_some((delta.x, delta.y))
     }
 
+    /// Claims a trackpad pinch over `rect` for `id`; call it from a canvas
+    /// paint callback. It may share the id of a `wheel_region`.
+    pub fn pinch_region(&mut self, id: Id, rect: Rect) {
+        unsafe { sys::cui_pinch_region(self.raw, id.0, rect.into()) };
+    }
+
+    /// The pinch factor aimed at `id` this frame, to multiply the zoom by, or
+    /// `None`. Consumes it.
+    pub fn pinch_take(&mut self, id: Id) -> Option<f32> {
+        let mut scale = 0.0f32;
+        let taken = unsafe { sys::cui_pinch_take(self.raw, id.0, &mut scale) };
+        taken.then_some(scale)
+    }
+
+    // ---- semantics -------------------------------------------------------
+
+    /// Turns semantics collection on or off, off by default. The first result
+    /// comes from the next frame that begins.
+    pub fn semantics_enable(&mut self, enabled: bool) {
+        unsafe { sys::cui_semantics_enable(self.raw, enabled) };
+    }
+
+    /// How many components the last finished frame reported.
+    pub fn semantics_count(&self) -> i32 {
+        unsafe { sys::cui_semantics_count(self.raw) }
+    }
+
+    /// The component at `index` in the last finished frame, or `None` past
+    /// the end.
+    pub fn semantics_at(&self, index: i32) -> Option<SemanticNode> {
+        semantics_at_raw(self.raw, index)
+    }
+
+    /// Every component the last finished frame reported.
+    pub fn semantics(&self) -> Vec<SemanticNode> {
+        (0..self.semantics_count())
+            .filter_map(|index| self.semantics_at(index))
+            .collect()
+    }
+
     // ---- clipboard -------------------------------------------------------
 
     pub fn set_clipboard(&mut self, text: &str) {
@@ -600,6 +640,108 @@ impl<'a> Ui<'a> {
     pub fn cursor(&self) -> Cursor {
         Cursor::from_raw(unsafe { sys::cui_get_cursor(self.raw) })
     }
+}
+
+/// What a component is, for semantics. Mirrors `cui_role`; an unknown role is
+/// kept as `Other` so a newer CUI does not break the caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Button,
+    Checkbox,
+    TextField,
+    Other(i32),
+}
+
+impl Role {
+    pub(crate) fn from_raw(raw: sys::cui_role) -> Self {
+        match raw {
+            sys::cui_role_CUI_ROLE_BUTTON => Role::Button,
+            sys::cui_role_CUI_ROLE_CHECKBOX => Role::Checkbox,
+            sys::cui_role_CUI_ROLE_TEXT_FIELD => Role::TextField,
+            other => Role::Other(other),
+        }
+    }
+}
+
+/// A bit set of `CUI_STATE_*` flags on a semantics node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticState(pub u32);
+
+impl SemanticState {
+    pub const DISABLED: Self = Self(1 << 0);
+    pub const FOCUSED: Self = Self(1 << 1);
+    pub const CHECKED: Self = Self(1 << 2);
+    pub const MIXED: Self = Self(1 << 3);
+    pub const SELECTED: Self = Self(1 << 4);
+    pub const BUSY: Self = Self(1 << 5);
+    pub const READ_ONLY: Self = Self(1 << 6);
+    pub const MULTILINE: Self = Self(1 << 7);
+    pub const PASSWORD: Self = Self(1 << 8);
+    pub const INVALID: Self = Self(1 << 9);
+    pub const OFFSCREEN: Self = Self(1 << 10);
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+impl std::ops::BitOr for SemanticState {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+/// One component as semantics reports it. Mirrors `cui_semantics_node`, with
+/// CUI's strings copied out so the value outlives the frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SemanticNode {
+    pub id: Id,
+    pub role: Role,
+    pub state: SemanticState,
+    /// The part in view, in window points; empty when offscreen.
+    pub bounds: Rect,
+    /// The label, or an icon button's tooltip.
+    pub name: Option<String>,
+    /// A text field's text; `None` for a password field and other roles.
+    pub value: Option<String>,
+}
+
+pub(crate) fn semantics_at_raw(raw_ctx: *mut sys::cui_ctx, index: i32) -> Option<SemanticNode> {
+    let ptr = unsafe { sys::cui_semantics_at(raw_ctx, index) };
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: CUI owns the node and its strings until the next frame boundary.
+    let node = unsafe { &*ptr };
+    let text = |p: *const std::ffi::c_char| {
+        if p.is_null() {
+            None
+        } else {
+            // SAFETY: a non-null CUI string is NUL terminated for this call.
+            Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
+        }
+    };
+    Some(SemanticNode {
+        id: Id(node.id),
+        role: Role::from_raw(node.role),
+        state: SemanticState(node.state),
+        bounds: node.bounds.into(),
+        name: text(node.name),
+        value: text(node.value),
+    })
 }
 
 /// A pointer cursor, as CUI's `cui_cursor`.

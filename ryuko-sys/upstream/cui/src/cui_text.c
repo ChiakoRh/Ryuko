@@ -536,6 +536,11 @@ float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, 
     return cui__text_width_raw(ui, cui__resolve_font(ui, font), size, text, len, tabular);
 }
 
+float cui__font_cap_height(cui_ctx *ui, cui_font font, float size) {
+    cui_font_data *fd = cui__fd(ui, cui__resolve_font(ui, font));
+    return fd ? fd->cap_height * size : size * 0.72f;
+}
+
 float cui__font_line_height(cui_ctx *ui, cui_font font, float size) {
     font = cui__resolve_font(ui, font);
     cui_font_data *fd = cui__fd(ui, font);
@@ -845,8 +850,13 @@ static void cui__atlas_grow(cui_ctx *ui) {
     for (int y = 0; y < ui->atlas_h; y++) memcpy(na + (size_t)y * (size_t)nw, ui->atlas + (size_t)y * (size_t)ui->atlas_w, (size_t)ui->atlas_w);
     cui__free(ui, ui->atlas);
     ui->atlas = na;
-    /* glyph uvs are computed from atlas size at draw time, so cached glyphs stay valid */
+    /* glyph uvs are computed from atlas size at draw time, so cached glyphs stay valid;
+     * the text already drawn in this frame has the uvs of the old size */
     ui->atlas_w = nw; ui->atlas_h = nh;
+    for (int i = 0; i < ui->dl.vtx_count; i++) {
+        cui_vertex *v = &ui->dl.vtx[i];
+        if (v->mode == CUI_SHADE_TEXT) { v->u *= 0.5f; v->v *= 0.5f; }
+    }
     ui->atlas_dirty = true;
     ui->dirty_x0 = 0; ui->dirty_y0 = 0; ui->dirty_x1 = nw; ui->dirty_y1 = nh;
 }
@@ -1293,7 +1303,6 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
     float baseline = y + base->ascent * size;
     if (base->is_icon) baseline = y + size;
     float by_px = roundf(baseline * s);
-    float inv_w = 1.0f / (float)ui->atlas_w, inv_h = 1.0f / (float)ui->atlas_h;
     cui__glyph_iter it;
     cui__iter_init(&it, ui, font, size, text, len, tabular);
     while (cui__iter_next(&it)) {
@@ -1323,6 +1332,7 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
         }
         cui_glyph *g = cui__glyph_get(ui, it.gfont, it.gi, gs_px, subpx);
         if (!g || !g->w) continue;
+        float inv_w = 1.0f / (float)ui->atlas_w, inv_h = 1.0f / (float)ui->atlas_h;   /* after cui__glyph_get, which can grow it */
         float qx0 = fl + g->x0, qy0 = gy + g->y0;
         cui__draw_glyph_quad(ui, qx0, qy0, qx0 + g->w, qy0 + g->h,
                              g->ax * inv_w, g->ay * inv_h, (g->ax + g->w) * inv_w, (g->ay + g->h) * inv_h, gc);

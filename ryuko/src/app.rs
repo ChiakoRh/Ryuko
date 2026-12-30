@@ -363,7 +363,40 @@ impl MouseButton {
     }
 }
 
-/// A headless CUI context with the software renderer: tests and snapshots.
+/// What a scroll comes from, as CUI's `cui_scroll_phase`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollPhase {
+    /// A wheel, or not known.
+    #[default]
+    Wheel,
+    /// Fingers are on the trackpad, moving or not.
+    Fingers,
+    /// They lifted: what still comes is momentum.
+    Momentum,
+    /// The system took the gesture away.
+    Cancelled,
+}
+
+impl ScrollPhase {
+    pub(crate) fn raw(self) -> sys::cui_scroll_phase {
+        match self {
+            ScrollPhase::Wheel => sys::cui_scroll_phase_CUI_SCROLL_WHEEL,
+            ScrollPhase::Fingers => sys::cui_scroll_phase_CUI_SCROLL_FINGERS,
+            ScrollPhase::Momentum => sys::cui_scroll_phase_CUI_SCROLL_MOMENTUM,
+            ScrollPhase::Cancelled => sys::cui_scroll_phase_CUI_SCROLL_CANCELLED,
+        }
+    }
+
+    pub(crate) fn from_raw(raw: sys::cui_scroll_phase) -> Self {
+        match raw {
+            sys::cui_scroll_phase_CUI_SCROLL_FINGERS => ScrollPhase::Fingers,
+            sys::cui_scroll_phase_CUI_SCROLL_MOMENTUM => ScrollPhase::Momentum,
+            sys::cui_scroll_phase_CUI_SCROLL_CANCELLED => ScrollPhase::Cancelled,
+            _ => ScrollPhase::Wheel,
+        }
+    }
+}
+
 /// What kind of captured event CUI is routing. Mirrors `cui_input_event_kind`,
 /// reduced to the kinds `dispatch_input` delivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -372,6 +405,8 @@ pub enum InputEventKind {
     Key,
     Text,
     Focus,
+    ScrollPhase,
+    Pinch,
 }
 
 impl InputEventKind {
@@ -380,6 +415,18 @@ impl InputEventKind {
             InputEventKind::Key => sys::cui_input_event_kind_CUI_INPUT_KEY,
             InputEventKind::Text => sys::cui_input_event_kind_CUI_INPUT_TEXT,
             InputEventKind::Focus => sys::cui_input_event_kind_CUI_INPUT_FOCUS,
+            InputEventKind::ScrollPhase => sys::cui_input_event_kind_CUI_INPUT_SCROLL_PHASE,
+            InputEventKind::Pinch => sys::cui_input_event_kind_CUI_INPUT_PINCH,
+        }
+    }
+
+    fn from_raw(raw: sys::cui_input_event_kind) -> Self {
+        match raw {
+            sys::cui_input_event_kind_CUI_INPUT_TEXT => InputEventKind::Text,
+            sys::cui_input_event_kind_CUI_INPUT_FOCUS => InputEventKind::Focus,
+            sys::cui_input_event_kind_CUI_INPUT_SCROLL_PHASE => InputEventKind::ScrollPhase,
+            sys::cui_input_event_kind_CUI_INPUT_PINCH => InputEventKind::Pinch,
+            _ => InputEventKind::Key,
         }
     }
 }
@@ -395,6 +442,10 @@ pub struct InputEvent {
     pub focused: bool,
     /// Committed text; copied into the dispatch call.
     pub text: String,
+    /// What a scroll comes from, for `InputEventKind::ScrollPhase`.
+    pub phase: ScrollPhase,
+    /// Pinch factor, for `InputEventKind::Pinch`.
+    pub scale: f32,
 }
 
 impl InputEvent {
@@ -427,6 +478,24 @@ impl InputEvent {
         }
     }
 
+    /// The scroll source for the scroll calls that follow.
+    pub fn scroll_phase(phase: ScrollPhase) -> Self {
+        Self {
+            kind: InputEventKind::ScrollPhase,
+            phase,
+            ..Self::default()
+        }
+    }
+
+    /// A trackpad pinch, as a factor to multiply the zoom by.
+    pub fn pinch(scale: f32) -> Self {
+        Self {
+            kind: InputEventKind::Pinch,
+            scale,
+            ..Self::default()
+        }
+    }
+
     /// Copies one of CUI's input events, including the text it points at.
     pub(crate) unsafe fn from_raw(raw: &sys::cui_input_event) -> Self {
         let text = if raw.text.is_null() {
@@ -438,16 +507,14 @@ impl InputEvent {
                 .into_owned()
         };
         Self {
-            kind: match raw.kind {
-                sys::cui_input_event_kind_CUI_INPUT_TEXT => InputEventKind::Text,
-                sys::cui_input_event_kind_CUI_INPUT_FOCUS => InputEventKind::Focus,
-                _ => InputEventKind::Key,
-            },
+            kind: InputEventKind::from_raw(raw.kind),
             key: Key::from_raw(raw.key),
             mods: Mods(raw.mods),
             down: raw.down,
             focused: raw.focused,
             text,
+            phase: ScrollPhase::from_raw(raw.phase),
+            scale: raw.scale,
         }
     }
 }
@@ -486,25 +553,7 @@ where
     // outlives the call.
     let route_fn = unsafe { &mut *(user as *mut F) };
     let raw_event = unsafe { &*event };
-    let text = if raw_event.text.is_null() {
-        String::new()
-    } else {
-        unsafe { std::ffi::CStr::from_ptr(raw_event.text) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let view = InputEvent {
-        kind: match raw_event.kind {
-            sys::cui_input_event_kind_CUI_INPUT_TEXT => InputEventKind::Text,
-            sys::cui_input_event_kind_CUI_INPUT_FOCUS => InputEventKind::Focus,
-            _ => InputEventKind::Key,
-        },
-        key: Key::from_raw(raw_event.key),
-        mods: Mods(raw_event.mods),
-        down: raw_event.down,
-        focused: raw_event.focused,
-        text,
-    };
+    let view = unsafe { InputEvent::from_raw(raw_event) };
     let route = InputRoute { raw };
     match catch_unwind(AssertUnwindSafe(|| route_fn(&route, &view))) {
         Ok(handled) => handled,
@@ -673,6 +722,56 @@ impl Context {
         unsafe { sys::cui_input_scroll(self.raw, dx, dy) };
     }
 
+    /// Tells CUI where the scroll calls that follow come from: a wheel, or
+    /// fingers, momentum or a cancelled gesture on a trackpad.
+    pub fn input_scroll_phase(&mut self, phase: ScrollPhase) {
+        unsafe { sys::cui_input_scroll_phase(self.raw, phase.raw()) };
+    }
+
+    /// A trackpad pinch: how much the fingers spread since the last call, as
+    /// a factor (`1.1` zooms in by a tenth, `0.9` out). It goes to the
+    /// innermost zoomable component under the pointer, or a pinch region.
+    pub fn input_pinch(&mut self, scale: f32) {
+        unsafe { sys::cui_input_pinch(self.raw, scale) };
+    }
+
+    /// Sets the focused text field's selection in code points, `-1` for the
+    /// caret only, applied at the start of the next frame.
+    pub fn input_selection(&mut self, start_cp: i32, end_cp: i32) {
+        unsafe { sys::cui_input_selection(self.raw, start_cp, end_cp) };
+    }
+
+    /// Replaces a code point range of the focused text field with `text`,
+    /// applied at the start of the next frame.
+    pub fn input_replace(&mut self, start_cp: i32, del_cp: i32, text: &str) {
+        let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+        unsafe { sys::cui_input_replace(self.raw, start_cp, del_cp, text.as_ptr()) };
+    }
+
+    /// Like `input_replace`, and sets the resulting caret
+    /// (`base_cp`, `extent_cp`; `-1` keeps the caret after the insert) in the
+    /// same frame.
+    pub fn input_replace_sel(
+        &mut self,
+        start_cp: i32,
+        del_cp: i32,
+        text: &str,
+        base_cp: i32,
+        extent_cp: i32,
+    ) {
+        let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+        unsafe {
+            sys::cui_input_replace_sel(
+                self.raw,
+                start_cp,
+                del_cp,
+                text.as_ptr(),
+                base_cp,
+                extent_cp,
+            )
+        };
+    }
+
     /// Tells CUI the window gained or lost focus.
     pub fn input_focus(&mut self, focused: bool) {
         unsafe { sys::cui_input_focus(self.raw, focused) };
@@ -754,6 +853,30 @@ impl Context {
 
     pub fn set_cursor(&mut self, cursor: Cursor) {
         unsafe { sys::cui_set_cursor(self.raw, cursor.raw()) };
+    }
+
+    /// Turns semantics collection on or off, off by default. The first result
+    /// comes from the next frame that begins.
+    pub fn semantics_enable(&mut self, enabled: bool) {
+        unsafe { sys::cui_semantics_enable(self.raw, enabled) };
+    }
+
+    /// How many components the last finished frame reported.
+    pub fn semantics_count(&self) -> i32 {
+        unsafe { sys::cui_semantics_count(self.raw) }
+    }
+
+    /// The component at `index` in the last finished frame, or `None` past
+    /// the end.
+    pub fn semantics_at(&self, index: i32) -> Option<crate::SemanticNode> {
+        crate::runtime::semantics_at_raw(self.raw, index)
+    }
+
+    /// Every component the last finished frame reported.
+    pub fn semantics(&self) -> Vec<crate::SemanticNode> {
+        (0..self.semantics_count())
+            .filter_map(|index| self.semantics_at(index))
+            .collect()
     }
 
     pub fn cursor(&self) -> Cursor {

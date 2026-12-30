@@ -9,9 +9,7 @@
 /* Shared pieces                                                            */
 /* ------------------------------------------------------------------------ */
 
-/* Glyphs the icon font does not carry: the four alignments and "fit", drawn
- * on a 24 point grid like the Lucide icons beside them. */
-typedef enum { CUI__CV_ALIGN_LEFT, CUI__CV_ALIGN_CENTER, CUI__CV_ALIGN_RIGHT, CUI__CV_ALIGN_JUSTIFY, CUI__CV_FIT } cui__cv_glyph_kind;
+/* the glyphs of cui__cv_glyph_on, on a 24 point grid like the Lucide icons beside them */
 typedef struct { int anchor; int kind; float size; cui_color c; } cui__cv_glyph;
 
 static void cui__paint_cv_glyph(cui_ctx *ui, cui_node *n, void *data) {
@@ -43,8 +41,7 @@ static void cui__paint_cv_glyph(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
-/* lay a glyph over node `anchor` (a button built with an empty icon) */
-static void cui__cv_glyph_on(cui_ctx *ui, int anchor, int kind, float size, cui_color c) {
+void cui__cv_glyph_on(cui_ctx *ui, int anchor, int kind, float size, cui_color c) {
     int m = cui__absolute(ui, 0, 0, 0, 0, 0);
     ui->nodes[m].abs_anchor = anchor;
     ui->nodes[m].flags |= CUI_NF_OVERLAY;
@@ -295,7 +292,8 @@ static void cui__fmt_style(cui__fmt_frame *F) {
         cui_pop_id(ui);
     }
     const char *footer = F->o->footer ? F->o->footer : "Text options";
-    const char *keys = F->o->footer_keys ? F->o->footer_keys : "Ctrl Alt 0";
+    const char *keys = F->o->footer_keys ? F->o->footer_keys
+                     : cui_shortcut_label(ui, (cui_key_combo){ CUI_MOD_PRIMARY | CUI_MOD_ALT, CUI_KEY_0 });
     if (footer[0] || keys[0]) {
         cui_menu_separator(ui);
         int row = cui__node_new(ui, 0);
@@ -486,11 +484,11 @@ int cui_format_bar_ex(cui_ctx *ui, const char *id_str, cui_text_format *f, const
     cui_tool_opts to;
     memset(&to, 0, sizeof to);
     bool was_bold = f->bold, was_under = f->underline, link = f->link;
-    to.tooltip = "Bold"; to.shortcut = "Ctrl B"; to.toggle = &f->bold; to.tone = CUI_TONE_ACCENT;
+    to.tooltip = "Bold"; to.shortcut = cui_shortcut_label(ui, (cui_key_combo){ CUI_MOD_PRIMARY, CUI_KEY_B }); to.toggle = &f->bold; to.tone = CUI_TONE_ACCENT;
     cui_toolbar_button_ex(ui, CUI_ICON_BOLD, &to);
-    to.tooltip = "Underline"; to.shortcut = "Ctrl U"; to.toggle = &f->underline; to.tone = CUI_TONE_NEUTRAL;
+    to.tooltip = "Underline"; to.shortcut = cui_shortcut_label(ui, (cui_key_combo){ CUI_MOD_PRIMARY, CUI_KEY_U }); to.toggle = &f->underline; to.tone = CUI_TONE_NEUTRAL;
     cui_toolbar_button_ex(ui, CUI_ICON_UNDERLINE, &to);
-    to.tooltip = "Link"; to.shortcut = "Ctrl K"; to.toggle = &link;
+    to.tooltip = "Link"; to.shortcut = cui_shortcut_label(ui, (cui_key_combo){ CUI_MOD_PRIMARY, CUI_KEY_K }); to.toggle = &link;
     if (cui_toolbar_button_ex(ui, CUI_ICON_LINK, &to)) F.result |= CUI_FORMAT_LINK;
     if (f->bold != was_bold || f->underline != was_under) F.result |= CUI_FORMAT_CHANGED;
     cui_toolbar_group_end(ui);

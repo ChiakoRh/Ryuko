@@ -58,6 +58,7 @@ pub use agent::{
 };
 pub use app::{
     App, AppDesc, Backdrop, Context, InputEvent, InputEventKind, InputRoute, MouseButton,
+    ScrollPhase,
 };
 pub use board::{
     Board, BoardCap, BoardDash, BoardEvent, BoardItemOpts, BoardLinkOpts, BoardOpts, BoardPath,
@@ -85,7 +86,7 @@ pub use content::{
 };
 pub use content::{
     CodeEditorOpts, CodeEditorResult, CodeOpts, DiffMode, DiffOpts, DiffResult, JsonOpts,
-    JsonSelection, MarkdownOpts, MarkdownResult, TextMark,
+    JsonSelection, MarkdownOpts, MarkdownResult, RichEditorOpts, RichEditorResult, TextMark,
 };
 pub use curves::{
     curve_eval, gradient_eval, CurveKey, CurveMode, CurveOpts, CurveResult, GradientOpts,
@@ -117,7 +118,7 @@ pub use forms::{
     ShortcutRecorderOpts, SliderOpts, TagOpts, TextBuffer, TimeOpts, WheelOpts,
 };
 pub use gantt::{GanttOpts, GanttState, GanttTask};
-pub use host::{Platform, Renderer, TextureFormat, WindowButton, WindowFrame};
+pub use host::{EditDocument, Platform, Renderer, TextureFormat, WindowButton, WindowFrame};
 pub use http::{
     http_reason, url_params, url_set_params, HttpMethod, RequestBarOpts, RequestBarResult,
 };
@@ -128,7 +129,7 @@ pub use instruments::{
 };
 pub use kanban::{KanbanColumnOpts, KanbanMove};
 pub use layout::{
-    CardOpts, Column, ListItemOpts, Row, ScrollOpts, SplitOpts, Table, TableGroupRowOpts,
+    Align, CardOpts, Column, ListItemOpts, Row, ScrollOpts, SplitOpts, Table, TableGroupRowOpts,
     TableOpts, TabsOpts, TabsVariant, TextAlign, VeilOpts,
 };
 pub use media::{
@@ -164,7 +165,7 @@ pub use regex::{
     regex_search, RegexError, RegexGroup, RegexMatch, RegexTesterOpts, RegexTesterResult,
     REGEX_DOTALL, REGEX_ICASE, REGEX_MULTILINE,
 };
-pub use runtime::Cursor;
+pub use runtime::{Cursor, Role, SemanticNode, SemanticState};
 pub use schedule::{cron_next, ScheduleOpts, ScheduleResult};
 pub use signature::{SignatureOpts, SignaturePoints};
 pub use strings::Strings;
